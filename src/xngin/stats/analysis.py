@@ -22,7 +22,8 @@ MODEL_FORMULA = f"{MODEL_OUTCOME_COL} ~ 0 + {MODEL_ARM_COL}"
 class ArmAnalysisResult:
     is_baseline: bool
     # The fields from estimate to ci_upper compare the arm to the baseline (for the baseline
-    # itself, they describe its mean). They are NaN when the baseline has no values.
+    # itself, they describe its mean). They are NaN when the baseline has no values. All but the estimate
+    # are also NaN when the arm or the baseline lacks a variance of its own (see analyze_experiment).
     estimate: float
     p_value: float
     t_stat: float
@@ -72,6 +73,10 @@ def analyze_experiment(
         - If an arm is missing for a metric, it's because it had no valid data to process.
         - If the baseline arm is missing, the other arms' results only include their means and
         mean CIs; the fields comparing them to the baseline are NaN.
+        - An arm with fewer than 2 values (or, when clustered, values from fewer than 2 clusters) has no
+        variance of its own to estimate. It keeps its mean and estimate, but its mean CIs and the inference
+        fields comparing it to the baseline are NaN. If that arm is the baseline, every arm's comparison
+        inference is NaN.
         - Every name in metric_names has an entry. If *zero* arm analyses exist for a metric (e.g. since zero
         non-null outcomes were found across all arms), the inner dict will be empty.
     """
@@ -94,23 +99,7 @@ def analyze_experiment(
 
     # The frames hold each metric's values under its alias, so that no metric name can collide with an id column.
     aliases = FieldAliases(metric_names)
-    rows = []
-    for outcome in participant_outcomes:
-        data_row: dict[str, float | str | None] = {unit_col: outcome.participant_id}
-        for metric_value in outcome.metric_values:
-            data_row[aliases.alias(metric_value.metric_name)] = metric_value.metric_value
-        rows.append(data_row)
-    outcomes_df = pd.DataFrame(rows, columns=[unit_col, *aliases.aliases()])
-
-    merged_df = assignments_df.merge(outcomes_df, on=unit_col, how="left")
-
-    # Make arm_id categorical and ensure baseline_arm_id is first in the categories
-    merged_df[arm_col] = pd.Categorical(merged_df[arm_col])
-    if baseline_arm_id in merged_df[arm_col].cat.categories:
-        arm_ids = merged_df[arm_col].cat.categories.tolist()
-        arm_ids.remove(baseline_arm_id)
-        arm_ids.insert(0, baseline_arm_id)
-        merged_df[arm_col] = merged_df[arm_col].cat.reorder_categories(arm_ids)
+    merged_df = _merge_outcomes(assignments_df, participant_outcomes, aliases, unit_col, arm_col, baseline_arm_id)
 
     # Calculate NaN counts for all metrics. Since assignments_df may have participants that are not
     # yet in the dwh (e.g. in an online experiment) we're also counting missing participants as having NaN as well.
@@ -129,13 +118,14 @@ def analyze_experiment(
         if sum(nan_counts_df[metric_col]) == len(merged_df):
             continue
 
-        observed = merged_df[metric_col].notna()
+        observed_mask = merged_df[metric_col].notna()
+        clusters = None if cluster_col is None else merged_df.loc[observed_mask, cluster_col]
         # Drop arms left without any values: the model would otherwise keep an empty arm as a level and report
         # fabricated results for it.
         model_df = pd.DataFrame(
             {
-                MODEL_ARM_COL: merged_df.loc[observed, arm_col].cat.remove_unused_categories(),
-                MODEL_OUTCOME_COL: merged_df.loc[observed, metric_col],
+                MODEL_ARM_COL: merged_df.loc[observed_mask, arm_col].cat.remove_unused_categories(),
+                MODEL_OUTCOME_COL: merged_df.loc[observed_mask, metric_col],
             },
             copy=False,
         )
@@ -143,10 +133,22 @@ def analyze_experiment(
         baseline = merged_df[arm_col].cat.categories[0] if baseline_arm_id is None else baseline_arm_id
         has_baseline_values = baseline in model_df[MODEL_ARM_COL].cat.categories
 
+        estimable_arms_mask = _arms_with_estimable_variance(model_df[MODEL_ARM_COL], clusters)
+        if not estimable_arms_mask.any():
+            # No arm has an estimable variance; skip the regression and report point estimates only.
+            means = model_df.groupby(MODEL_ARM_COL, observed=True)[MODEL_OUTCOME_COL].mean()
+            for arm_id in means.index:
+                arm_analyses[arm_id] = _point_estimate_only(
+                    mean=float(means[arm_id]),
+                    baseline_mean=None if arm_id == baseline else float(means.get(baseline, math.nan)),
+                    num_missing_values=nan_counts_df.loc[arm_id, metric_col],
+                )
+            continue
+
         # Disjoint arm indicators avoid covariance cancellation for zero-variance arm means.
         model = smf.ols(MODEL_FORMULA, data=model_df).fit(
-            cov_type="HC1" if cluster_col is None else "cluster",
-            cov_kwds=None if cluster_col is None else {"groups": merged_df.loc[observed, cluster_col]},
+            cov_type="HC1" if clusters is None else "cluster",
+            cov_kwds=None if clusters is None else {"groups": clusters},
         )
         arm_ids = model.model.data.design_info.factor_infos[EvalFactor(MODEL_ARM_COL)].categories
 
@@ -179,8 +181,79 @@ def analyze_experiment(
                 mean_ci_upper=float(mean_confidence_intervals.iloc[i, 1]),
                 num_missing_values=nan_counts_df.loc[arm_id, metric_col],
             )
-            if not has_baseline_values:
-                result.estimate = result.p_value = result.t_stat = math.nan
+            # Robust variances would report an arm without a variance of its own as exact, so it keeps its point
+            # estimates without inference, as does every comparison against such a baseline.
+            if not estimable_arms_mask[i]:
+                result.mean_ci_lower = result.mean_ci_upper = math.nan
+            if not (has_baseline_values and estimable_arms_mask[i] and estimable_arms_mask[0]):
+                result.p_value = result.t_stat = math.nan
                 result.std_error = result.ci_lower = result.ci_upper = math.nan
+            if not has_baseline_values:
+                result.estimate = math.nan
             arm_analyses[arm_id] = result
     return metric_analyses
+
+
+def _merge_outcomes(
+    assignments_df: pd.DataFrame,
+    participant_outcomes: list[ParticipantOutcome],
+    aliases: FieldAliases,
+    unit_col: str,
+    arm_col: str,
+    baseline_arm_id: str | None,
+) -> pd.DataFrame:
+    """Joins each assignment to its metric values (by alias), with the arms as categories, baseline first."""
+    rows = []
+    for outcome in participant_outcomes:
+        data_row: dict[str, float | str | None] = {unit_col: outcome.participant_id}
+        for metric_value in outcome.metric_values:
+            data_row[aliases.alias(metric_value.metric_name)] = metric_value.metric_value
+        rows.append(data_row)
+    outcomes_df = pd.DataFrame(rows, columns=[unit_col, *aliases.aliases()])
+
+    merged_df = assignments_df.merge(outcomes_df, on=unit_col, how="left")
+
+    # Make arm_id categorical and ensure baseline_arm_id is first in the categories
+    merged_df[arm_col] = pd.Categorical(merged_df[arm_col])
+    if baseline_arm_id in merged_df[arm_col].cat.categories:
+        arm_ids = merged_df[arm_col].cat.categories.tolist()
+        arm_ids.remove(baseline_arm_id)
+        arm_ids.insert(0, baseline_arm_id)
+        merged_df[arm_col] = merged_df[arm_col].cat.reorder_categories(arm_ids)
+    return merged_df
+
+
+def _arms_with_estimable_variance(arms: pd.Series, clusters: pd.Series | None) -> np.ndarray:
+    """Returns a boolean mask of which arms, in model order, have a variance that can be estimated.
+
+    Robust variances are built from deviations around each arm's mean. A single observation (or a
+    single cluster with cluster-robust variances) has none, so its arm's variance is exactly zero.
+
+    When no arm qualifies, fitting must be skipped, since given n observations, k model parameters
+    (in our case the # of observed arms), and G clusters:
+    - HC1 scales the covariance matrix by n/(n-k) (zero df when n == k)
+    - cluster-robust scales by (G/(G-1))*((n-1)/(n-k)) (degenerate when G == 1 or n == k)
+    """
+    sizes = (
+        arms.groupby(arms, observed=True).size()
+        if clusters is None
+        else clusters.groupby(arms, observed=True).nunique()
+    )
+    return sizes.to_numpy() >= 2
+
+
+def _point_estimate_only(*, mean: float, baseline_mean: float | None, num_missing_values: int) -> ArmAnalysisResult:
+    """An arm's result without inference. baseline_mean is None for the baseline itself, and NaN if it has no values."""
+    return ArmAnalysisResult(
+        is_baseline=baseline_mean is None,
+        estimate=mean if baseline_mean is None else mean - baseline_mean,
+        p_value=math.nan,
+        t_stat=math.nan,
+        std_error=math.nan,
+        ci_lower=math.nan,
+        ci_upper=math.nan,
+        mean=mean,
+        mean_ci_lower=math.nan,
+        mean_ci_upper=math.nan,
+        num_missing_values=num_missing_values,
+    )
