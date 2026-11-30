@@ -14,16 +14,23 @@ from xngin.apiserver.routers.integrations import integrations_api
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
-# FastAPI serves Swagger UI here in development. Elsewhere, this path redirects to the hosted API reference.
-SWAGGER_UI_PATH = "/docs"
-HOSTED_API_DOCS_URL = "https://docs.evidential.dev/api"
+# When XNGIN_HOSTED_DOCS_URL is set, "/" and this path redirect there.
+LOCAL_SWAGGER_UI_PATH = "/docs"
+
+
+def hosted_docs_redirect_url() -> tuple[str, tuple[str, ...]]:
+    """Return the redirect target and the paths that should redirect there."""
+    if flags.XNGIN_HOSTED_DOCS_URL:
+        return flags.XNGIN_HOSTED_DOCS_URL, ("/", LOCAL_SWAGGER_UI_PATH)
+    return LOCAL_SWAGGER_UI_PATH, ("/",)
 
 
 def register(app: FastAPI):
-    if not flags.is_dev_environment():
+    docs_target, doc_paths_to_redirect = hosted_docs_redirect_url()
+    for path in doc_paths_to_redirect:
         app.add_api_route(
-            SWAGGER_UI_PATH,
-            lambda: RedirectResponse(HOSTED_API_DOCS_URL),
+            path,
+            lambda: RedirectResponse(docs_target),
             methods=["GET"],
             include_in_schema=False,
         )
