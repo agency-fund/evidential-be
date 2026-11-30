@@ -56,9 +56,9 @@
 | src/xngin/apiserver/routers/auth/discovery.py                                      |      221 |        7 |     97% |106, 150, 185, 211, 332, 335, 338 |
 | src/xngin/apiserver/routers/auth/oidc\_settings.py                                 |       70 |        3 |     96% |   143-145 |
 | src/xngin/apiserver/routers/auth/test\_auth\_api.py                                |      485 |        1 |     99% |       173 |
-| src/xngin/apiserver/routers/auth/test\_auth\_dependencies.py                       |      346 |        7 |     98% | 54, 61-67 |
+| src/xngin/apiserver/routers/auth/test\_auth\_dependencies.py                       |      362 |        7 |     98% | 54, 61-67 |
 | src/xngin/apiserver/routers/auth/test\_discovery.py                                |      233 |        1 |     99% |        90 |
-| src/xngin/apiserver/routers/auth/token\_cryptor.py                                 |       43 |        4 |     91% |16-17, 53-54 |
+| src/xngin/apiserver/routers/auth/token\_cryptor.py                                 |       40 |        4 |     90% |16-17, 52-53 |
 | src/xngin/apiserver/routers/common\_api\_types.py                                  |      453 |       25 |     94% |236, 238, 591, 593, 595, 652, 976, 979, 998, 1290, 1299, 1302-1303, 1313, 1315, 1325, 1327, 1345, 1678, 1685, 1875, 2061, 2063-2065 |
 | src/xngin/apiserver/routers/common\_enums.py                                       |      187 |       18 |     90% |67, 69, 95, 97, 99, 106, 161-162, 221, 276-279, 288, 327-328, 332, 364 |
 | src/xngin/apiserver/routers/devidp.py                                              |      188 |        1 |     99% |       282 |
@@ -117,15 +117,14 @@
 | src/xngin/stats/individual\_power.py                                               |      172 |       10 |     94% |67-69, 137, 140, 187-188, 253, 356, 474 |
 | src/xngin/stats/power.py                                                           |       60 |        1 |     98% |       257 |
 | src/xngin/stats/stats\_errors.py                                                   |       28 |        3 |     89% |10, 37, 45 |
-| src/xngin/xsecrets/chafernet.py                                                    |       52 |        1 |     98% |        92 |
 | src/xngin/xsecrets/gcp\_kms\_provider.py                                           |       70 |       28 |     60% |64-79, 86-87, 104-108, 111, 115-123, 127-134 |
 | src/xngin/xsecrets/provider.py                                                     |       19 |        1 |     95% |        46 |
 | src/xngin/xsecrets/secretservice.py                                                |       64 |        7 |     89% |37, 45-46, 51-52, 104, 126 |
 | src/xngin/xsecrets/test\_gcp\_kms\_provider.py                                     |      103 |       26 |     75% |40-42, 170-175, 182-189, 195-199, 206, 213-224 |
-| src/xngin/xsecrets/test\_nacl\_provider.py                                         |       67 |        1 |     99% |        24 |
-| **TOTAL**                                                                          | **24630** | **1260** | **95%** |           |
+| src/xngin/xsecrets/test\_nacl\_provider.py                                         |       48 |        1 |     98% |        25 |
+| **TOTAL**                                                                          | **24511** | **1259** | **95%** |           |
 
-132 files skipped due to complete coverage.
+131 files skipped due to complete coverage.
 
 
 ## Setup coverage badge
