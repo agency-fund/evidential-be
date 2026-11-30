@@ -78,6 +78,10 @@ XNGIN_PUBLIC_HOSTNAME = os.environ.get("XNGIN_PUBLIC_HOSTNAME", "example.com")
 # XNGIN_PRODUCT_HOMEPAGE defines the homepage of the product.
 XNGIN_PRODUCT_HOMEPAGE = os.environ.get("XNGIN_PRODUCT_HOMEPAGE", "https://example.com")
 
+# XNGIN_HOSTED_DOCS_URL is the hosted API reference. When set, "/" and "/docs" redirect there instead of
+# serving Swagger UI.
+XNGIN_HOSTED_DOCS_URL = os.environ.get("XNGIN_HOSTED_DOCS_URL", "")
+
 # XNGIN_SUPPORT_EMAIL defines the email address that end-users can message for support.
 XNGIN_SUPPORT_EMAIL = os.environ.get("XNGIN_SUPPORT_EMAIL", "support@example.com")
 
