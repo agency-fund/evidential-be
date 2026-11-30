@@ -55,9 +55,10 @@ async def lifespan(_app: FastAPI):
         yield
 
 
+_docs_target, doc_paths_to_redirect = routes.hosted_docs_redirect_url()
 app = FastAPI(
     lifespan=lifespan,
-    docs_url=routes.SWAGGER_UI_PATH if flags.is_dev_environment() else None,
+    docs_url=None if routes.LOCAL_SWAGGER_UI_PATH in doc_paths_to_redirect else routes.LOCAL_SWAGGER_UI_PATH,
     redoc_url=None,
     swagger_ui_parameters={"persistAuthorization": True},
     generate_unique_id_function=humane_operation_id,
