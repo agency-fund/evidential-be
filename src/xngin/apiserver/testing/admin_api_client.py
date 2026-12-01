@@ -92,7 +92,10 @@ from xngin.apiserver.routers.common_api_types import (
     PowerRequest,
     PowerResponse,
 )
-from xngin.apiserver.routers.common_enums import SnapshotStatus
+from xngin.apiserver.routers.common_enums import (
+    FeedbackTag,
+    SnapshotStatus,
+)
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -2391,10 +2394,12 @@ class AdminAPIClient:
     def list_all_feedback(
         self,
         *,
+        organization_id: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         page_size: int = ADMIN_API_CLIENT_NOT_REQUIRED,
         page_token: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         resolved: bool | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         skip: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        tag: FeedbackTag | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         raise_if_not_default_status: Literal[True] = True,
         client_exts: AdminAPIClientExtensions | None = None,
     ) -> AdminAPIClientResult[Literal[HTTPStatus.OK], ListFeedbackResponse]: ...
@@ -2402,10 +2407,12 @@ class AdminAPIClient:
     def list_all_feedback(
         self,
         *,
+        organization_id: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         page_size: int = ADMIN_API_CLIENT_NOT_REQUIRED,
         page_token: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         resolved: bool | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         skip: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        tag: FeedbackTag | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         raise_if_not_default_status: Literal[False],
         client_exts: AdminAPIClientExtensions | None = None,
     ) -> (
@@ -2419,10 +2426,12 @@ class AdminAPIClient:
     def list_all_feedback(
         self,
         *,
+        organization_id: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         page_size: int = ADMIN_API_CLIENT_NOT_REQUIRED,
         page_token: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         resolved: bool | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         skip: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        tag: FeedbackTag | None = ADMIN_API_CLIENT_NOT_REQUIRED,
         raise_if_not_default_status: bool = True,
         client_exts: AdminAPIClientExtensions | None = None,
     ) -> (
@@ -2455,10 +2464,12 @@ class AdminAPIClient:
                     HTTPStatus.UNPROCESSABLE_CONTENT: AdminAPIClientHTTPValidationError,
                 },
                 query_params={
+                    "organization_id": organization_id,
                     "page_size": page_size,
                     "page_token": page_token,
                     "resolved": resolved,
                     "skip": skip,
+                    "tag": tag,
                 },
                 raise_if_not_default_status=raise_if_not_default_status,
                 client_exts=client_exts,

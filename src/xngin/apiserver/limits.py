@@ -18,7 +18,7 @@ MAX_NUMBER_OF_DOMAIN_SETTINGS = 100
 # Maximum length of the text of a feedback item.
 MAX_LENGTH_OF_FEEDBACK_TEXT = 5000
 
-# Maximum number of tags on a feedback item. Tags may not repeat, so this is also the number of FeedbackTag values.
+# Maximum number of tags on a feedback item.
 MAX_NUMBER_OF_FEEDBACK_TAGS = 10
 
 # Maximum length of fields that hold URLs.

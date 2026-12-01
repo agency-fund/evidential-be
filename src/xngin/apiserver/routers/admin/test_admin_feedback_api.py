@@ -140,6 +140,35 @@ def test_list_all_feedback(aclient: AdminAPIClient, aclient_unpriv: AdminAPIClie
     assert [i.id for i in aclient.list_all_feedback(resolved=True).data.items] == [fb_b.id]
 
 
+def test_list_all_feedback_filters_by_organization_and_tag(
+    aclient: AdminAPIClient, aclient_unpriv: AdminAPIClient, aclient_unpriv_2: AdminAPIClient
+):
+    org_a = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-filter-a")).data.id
+    org_b = aclient_unpriv_2.create_organizations(body=CreateOrganizationRequest(name="feedback-filter-b")).data.id
+    a_bug = aclient_unpriv.create_feedback(
+        organization_id=org_a, body=CreateFeedbackRequest(text="a bug", tags=[FeedbackTag.BUG])
+    ).data
+    a_help = aclient_unpriv.create_feedback(
+        organization_id=org_a, body=CreateFeedbackRequest(text="a question", tags=[FeedbackTag.HELP])
+    ).data
+    b_bug = aclient_unpriv_2.create_feedback(
+        organization_id=org_b,
+        body=CreateFeedbackRequest(text="b bug", tags=[FeedbackTag.FEATURE_REQUEST, FeedbackTag.BUG]),
+    ).data
+
+    by_org = aclient.list_all_feedback(organization_id=org_a).data.items
+    assert {i.id for i in by_org} == {a_bug.id, a_help.id}
+    by_tag = aclient.list_all_feedback(tag=FeedbackTag.BUG).data.items
+    assert {i.id for i in by_tag} == {a_bug.id, b_bug.id}
+    by_both = aclient.list_all_feedback(organization_id=org_a, tag=FeedbackTag.BUG).data.items
+    assert [i.id for i in by_both] == [a_bug.id]
+    assert aclient.list_all_feedback(organization_id=org_b, tag=FeedbackTag.HELP).data.items == []
+
+    # Request directly because the typed client cannot send a tag that is not a FeedbackTag.
+    response = aclient.client.get("/v1/m/feedback", params={"tag": "not_a_tag"})
+    assert response.status_code == 422, response.text
+
+
 def test_list_feedback_filters_and_paginates_newest_first(aclient: AdminAPIClient, aclient_unpriv: AdminAPIClient):
     org_id = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-pages")).data.id
     created = [_create_feedback(aclient_unpriv, org_id, text=f"feedback {i}") for i in range(3)]

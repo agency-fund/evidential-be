@@ -24,9 +24,7 @@ from sqlalchemy.orm import QueryableAttribute, Session, selectinload
 
 from xngin.apiserver.dependencies import xngin_sync_db_session
 from xngin.apiserver.request_context_middleware import add_request_fields
-from xngin.apiserver.routers.admin.admin_api_types import FeedbackSummary
 from xngin.apiserver.routers.auth.auth_dependencies import require_user_from_token
-from xngin.apiserver.routers.common_enums import FeedbackTag
 from xngin.apiserver.routers.preloads import (
     EXPERIMENT_ARMS_WITH_STATS,
     EXPERIMENT_FIELDS_WITH_FILTERS,
@@ -306,28 +304,6 @@ def webhook(
     if wh is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook not found")
     return wh
-
-
-def convert_feedback_to_summary(feedback: tables.Feedback) -> FeedbackSummary:
-    """Converts feedback to the API type.
-
-    Reads feedback.user and feedback.organization, so preload them when converting many rows.
-    """
-    author = feedback.user
-    return FeedbackSummary(
-        id=feedback.id,
-        organization_id=feedback.organization_id,
-        organization_name=feedback.organization.name,
-        created_at=feedback.created_at,
-        updated_at=feedback.updated_at,
-        text=feedback.text,
-        # Drop tags that are no longer FeedbackTag values, rather than failing to list the feedback.
-        tags=[FeedbackTag(tag) for tag in feedback.tags if tag in FeedbackTag],
-        resolved=feedback.resolved_at is not None,
-        resolved_at=feedback.resolved_at,
-        author_email=author.email if author is not None else None,
-        author_deleted=feedback.user_id is None,
-    )
 
 
 def feedback(
