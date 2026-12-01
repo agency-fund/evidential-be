@@ -1126,6 +1126,10 @@ def list_all_feedback(
         FeedbackTag | None,
         Query(description="When present, returns only feedback that has this tag."),
     ] = None,
+    untagged: Annotated[
+        bool,
+        Query(description="When true, returns only feedback that has no tags."),
+    ] = False,
 ) -> ListFeedbackResponse:
     """Lists the feedback from all organizations, newest first.
 
@@ -1136,6 +1140,8 @@ def list_all_feedback(
         stmt = stmt.where(tables.Feedback.organization_id == organization_id)
     if tag is not None:
         stmt = stmt.where(tables.Feedback.tags.contains([tag.value]))
+    if untagged:
+        stmt = stmt.where(func.cardinality(tables.Feedback.tags) == 0)
     return _list_feedback(session, stmt, pagination, resolved)
 
 

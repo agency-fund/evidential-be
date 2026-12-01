@@ -155,6 +155,7 @@ def test_list_all_feedback_filters_by_organization_and_tag(
         organization_id=org_b,
         body=CreateFeedbackRequest(text="b bug", tags=[FeedbackTag.FEATURE_REQUEST, FeedbackTag.BUG]),
     ).data
+    b_untagged = _create_feedback(aclient_unpriv_2, org_b, text="b untagged")
 
     by_org = aclient.list_all_feedback(organization_id=org_a).data.items
     assert {i.id for i in by_org} == {a_bug.id, a_help.id}
@@ -163,6 +164,8 @@ def test_list_all_feedback_filters_by_organization_and_tag(
     by_both = aclient.list_all_feedback(organization_id=org_a, tag=FeedbackTag.BUG).data.items
     assert [i.id for i in by_both] == [a_bug.id]
     assert aclient.list_all_feedback(organization_id=org_b, tag=FeedbackTag.HELP).data.items == []
+    assert [i.id for i in aclient.list_all_feedback(untagged=True).data.items] == [b_untagged.id]
+    assert aclient.list_all_feedback(organization_id=org_a, untagged=True).data.items == []
 
     # Request directly because the typed client cannot send a tag that is not a FeedbackTag.
     response = aclient.client.get("/v1/m/feedback", params={"tag": "not_a_tag"})
