@@ -56,7 +56,7 @@
 | src/xngin/apiserver/routers/auth/discovery.py                                      |      221 |        7 |     97% |106, 150, 185, 211, 332, 335, 338 |
 | src/xngin/apiserver/routers/auth/oidc\_settings.py                                 |       70 |        3 |     96% |   143-145 |
 | src/xngin/apiserver/routers/auth/test\_auth\_api.py                                |      485 |        1 |     99% |       173 |
-| src/xngin/apiserver/routers/auth/test\_auth\_dependencies.py                       |      362 |        7 |     98% | 54, 61-67 |
+| src/xngin/apiserver/routers/auth/test\_auth\_dependencies.py                       |      361 |        7 |     98% | 54, 61-67 |
 | src/xngin/apiserver/routers/auth/test\_discovery.py                                |      233 |        1 |     99% |        90 |
 | src/xngin/apiserver/routers/auth/token\_cryptor.py                                 |       40 |        4 |     90% |16-17, 52-53 |
 | src/xngin/apiserver/routers/common\_api\_types.py                                  |      453 |       25 |     94% |236, 238, 591, 593, 595, 652, 976, 979, 998, 1290, 1299, 1302-1303, 1313, 1315, 1325, 1327, 1345, 1678, 1685, 1875, 2061, 2063-2065 |
@@ -75,8 +75,8 @@
 | src/xngin/apiserver/settings.py                                                    |      132 |       21 |     84% |65, 72, 123-124, 184, 189, 195-196, 248-251, 270, 292, 303, 305, 330, 339, 342, 356, 359 |
 | src/xngin/apiserver/sql/queries.py                                                 |       33 |        4 |     88% | 21, 56-58 |
 | src/xngin/apiserver/sqla/tables.py                                                 |      360 |        3 |     99% |67, 464, 468 |
-| src/xngin/apiserver/storage/bootstrap.py                                           |       92 |        5 |     95% |306, 309, 411-413 |
-| src/xngin/apiserver/storage/bootstrap\_snapshots.py                                |      157 |       42 |     73% |71, 81-89, 106, 121, 123, 126-127, 133, 136, 138, 143, 148, 153, 243-245, 326, 347-352, 368-395 |
+| src/xngin/apiserver/storage/bootstrap.py                                           |      100 |        5 |     95% |346, 349, 451-453 |
+| src/xngin/apiserver/storage/bootstrap\_snapshots.py                                |      253 |       49 |     81% |134, 144-152, 169, 184, 186, 189-190, 196, 199, 201, 206, 211, 216, 306-308, 388, 396, 407, 504, 510, 522, 534, 580, 606-611, 627-654 |
 | src/xngin/apiserver/storage/storage\_format\_converters.py                         |      208 |       11 |     95% |49, 150, 155-156, 273, 311, 329, 366, 502, 563-564 |
 | src/xngin/apiserver/storage/test\_bootstrap\_bigquery.py                           |       21 |        6 |     71% |26-27, 38-43 |
 | src/xngin/apiserver/test\_handler\_routes.py                                       |       49 |        4 |     92% |90, 93, 99, 103 |
@@ -122,7 +122,7 @@
 | src/xngin/xsecrets/secretservice.py                                                |       64 |        7 |     89% |37, 45-46, 51-52, 104, 126 |
 | src/xngin/xsecrets/test\_gcp\_kms\_provider.py                                     |      103 |       26 |     75% |40-42, 170-175, 182-189, 195-199, 206, 213-224 |
 | src/xngin/xsecrets/test\_nacl\_provider.py                                         |       48 |        1 |     98% |        25 |
-| **TOTAL**                                                                          | **24511** | **1259** | **95%** |           |
+| **TOTAL**                                                                          | **24614** | **1266** | **95%** |           |
 
 131 files skipped due to complete coverage.
 
