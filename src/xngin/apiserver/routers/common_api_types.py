@@ -1278,7 +1278,7 @@ class BaseBanditExperimentSpec(BaseDesignSpec):
             ),
             ge=1,
         ),
-    ] = 24
+    ] = 4
 
     @model_validator(mode="after")
     def check_arm_missing_params(self) -> Self:
