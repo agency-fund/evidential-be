@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 import fastapi
 import pytest
+from chafernet import DEFAULT_MAX_CLOCK_SKEW, Chafernet, Keyset, TokenNotYetValidError
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import delete, func, select
@@ -29,7 +30,7 @@ from xngin.apiserver.routers.auth.auth_dependencies import (
     sign_in,
 )
 from xngin.apiserver.routers.auth.principal import Principal
-from xngin.apiserver.routers.auth.token_cryptor import TokenCryptor, TokenCryptorMisconfiguredError
+from xngin.apiserver.routers.auth.token_cryptor import MAX_CLOCK_SKEW, TokenCryptor, TokenCryptorMisconfiguredError
 from xngin.apiserver.settings import NoDwh
 from xngin.apiserver.sqla import tables
 from xngin.apiserver.storage.bootstrap import (
@@ -39,7 +40,6 @@ from xngin.apiserver.storage.bootstrap import (
 )
 from xngin.apiserver.testing.helpers import delete_seeded_users
 from xngin.apiserver.testing.testing_dwh_def import TESTING_DWH_TABLE_NAME
-from xngin.xsecrets.nacl_provider import NaclProviderKeyset
 
 
 @contextlib.contextmanager
@@ -67,6 +67,31 @@ def temporary_unset_env_var(name: str):
             os.environ[name] = previous
 
 
+TEST_TOKEN_KEYSET_ENV_VAR = "XNGIN_TEST_TOKEN_KEYSET"
+TEST_TOKEN_PREFIX = "xp_"
+
+
+@contextlib.contextmanager
+def temporary_cryptor(
+    *,
+    keyset: str | None = None,
+    local_keyset_filename: str = "file-does-not-exist",
+    prefix: str = TEST_TOKEN_PREFIX,
+    ttl: int = 60,
+):
+    """Yields a TokenCryptor that reads its keyset from a temporary environment variable.
+
+    keyset is the variable's value: a base64 keyset or "local"; by default, a newly generated keyset.
+    """
+    with temporary_env_var(TEST_TOKEN_KEYSET_ENV_VAR, keyset or Keyset.generate().to_base64()):
+        yield TokenCryptor(
+            ttl=ttl,
+            keyset_env_var=TEST_TOKEN_KEYSET_ENV_VAR,
+            local_keyset_filename=local_keyset_filename,
+            prefix=prefix,
+        )
+
+
 def test_require_valid_session_token_missing_prefix():
     cryp = SessionTokenCryptor()
     with pytest.raises(HTTPException, match="token invalid") as exc:
@@ -81,7 +106,7 @@ def test_require_valid_session_token_misconfigured():
 
 
 def test_require_valid_session_token():
-    with temporary_env_var(flags.ENV_SESSION_TOKEN_KEYSET, NaclProviderKeyset.create().serialize_base64()):
+    with temporary_env_var(flags.ENV_SESSION_TOKEN_KEYSET, Keyset.generate().to_base64()):
         cryp = SessionTokenCryptor()
         expected = Principal(email="test@example.com", hd="", iat=0, iss="", sub="")
         valid_token = cryp.encode(expected)
@@ -97,7 +122,7 @@ def test_require_valid_session_token():
 
 @pytest.mark.parametrize("variant", ["x", ".", " ", "==", "  ", "===", ";", "\n"])
 def test_require_valid_session_token_invalid(variant):
-    with temporary_env_var(flags.ENV_SESSION_TOKEN_KEYSET, NaclProviderKeyset.create().serialize_base64()):
+    with temporary_env_var(flags.ENV_SESSION_TOKEN_KEYSET, Keyset.generate().to_base64()):
         cryp = SessionTokenCryptor()
         expected = Principal(email="test@example.com", hd="", iat=0, iss="", sub="")
         with pytest.raises(HTTPException, match="token invalid") as exc:
@@ -123,7 +148,7 @@ def test_require_valid_session_token_invalid(variant):
 @pytest.fixture(name="session_token_env")
 def fixture_session_token_env(monkeypatch: pytest.MonkeyPatch):
     """Configures a session token keyset and the identity provider settings used by session_token_aad()."""
-    monkeypatch.setenv(flags.ENV_SESSION_TOKEN_KEYSET, NaclProviderKeyset.create().serialize_base64())
+    monkeypatch.setenv(flags.ENV_SESSION_TOKEN_KEYSET, Keyset.generate().to_base64())
     monkeypatch.setattr(flags, "OIDC_ISSUER", "https://idp.example.com")
     monkeypatch.setattr(flags, "OIDC_CLIENT_ID", "client-id")
 
@@ -175,30 +200,33 @@ def test_session_token_without_aad_is_rejected(session_token_env):
 
 
 def test_token_cryptor_uses_custom_prefix_and_env_var():
-    env_var_name = "XNGIN_TEST_TOKEN_KEYSET"
-    with temporary_env_var(env_var_name, NaclProviderKeyset.create().serialize_base64()):
-        cryptor = TokenCryptor(
-            ttl=60,
-            keyset_env_var=env_var_name,
-            local_keyset_filename="file-does-not-exist",
-            prefix="xp_",
-        )
+    with temporary_cryptor(prefix="xq_") as cryptor:
         token = cryptor.encrypt(b"payload", b"")
-        assert token.startswith("xp_")
+        assert token.startswith("xq_")
         assert cryptor.decrypt(token, b"") == b"payload"
+
+
+def test_token_cryptor_enforces_max_clock_skew():
+    """Verifies a token from beyond MAX_CLOCK_SKEW (but before Chafernet's default max skew) is rejected."""
+    too_far_ahead = MAX_CLOCK_SKEW + 10
+    assert too_far_ahead < DEFAULT_MAX_CLOCK_SKEW
+    keyset = Keyset.generate()
+    with temporary_cryptor(keyset=keyset.to_base64()) as cryptor:
+        now = int(time.time())
+        chafernet = Chafernet(keyset)
+        within_skew = TEST_TOKEN_PREFIX + chafernet.encrypt(b"payload", b"", current_time=now + MAX_CLOCK_SKEW)
+        assert cryptor.decrypt(within_skew, b"") == b"payload"
+        too_far_future_timestamp = now + too_far_ahead
+        beyond_skew = TEST_TOKEN_PREFIX + chafernet.encrypt(b"payload", b"", current_time=too_far_future_timestamp)
+        with pytest.raises(TokenNotYetValidError) as not_yet_valid:
+            cryptor.decrypt(beyond_skew, b"")
+        assert not_yet_valid.value.timestamp == too_far_future_timestamp
 
 
 def test_token_cryptor_reads_configured_local_keyset_file(tmp_path):
     keyset_file = tmp_path / "my-local-keyset"
-    keyset_file.write_text(NaclProviderKeyset.create().serialize_base64())
-    env_var_name = "XNGIN_TEST_TOKEN_KEYSET"
-    with temporary_env_var(env_var_name, "local"):
-        cryptor = TokenCryptor(
-            ttl=60,
-            keyset_env_var=env_var_name,
-            local_keyset_filename=str(keyset_file),
-            prefix="xp_",
-        )
+    keyset_file.write_text(Keyset.generate().to_base64())
+    with temporary_cryptor(keyset="local", local_keyset_filename=str(keyset_file)) as cryptor:
         token = cryptor.encrypt(b"payload", b"")
         assert cryptor.decrypt(token, b"") == b"payload"
 

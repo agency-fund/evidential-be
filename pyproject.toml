@@ -5,6 +5,7 @@ dependencies = [
     "atlas-provider-sqlalchemy @ git+https://github.com/ariga/atlas-provider-sqlalchemy@ce075564fe748c8dea210e43d8afe6d027885b5f", # v0.4.1 + 3.14 compatibility fix
     "boto3>=1.35",
     "cachetools>=5.5.2",
+    "chafernet>=0.0.1,<0.1",
     "cryptography>=50,<51",
     "dnspython>=2.7.0",
     "email-validator>=2.2.0",
