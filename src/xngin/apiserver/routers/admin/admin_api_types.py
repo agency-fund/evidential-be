@@ -14,9 +14,11 @@ from xngin.apiserver.limits import (
     MAX_LENGTH_OF_DESCRIPTION_VALUE,
     MAX_LENGTH_OF_DOMAIN_VALUE,
     MAX_LENGTH_OF_EMAIL_VALUE,
+    MAX_LENGTH_OF_FEEDBACK_TEXT,
     MAX_LENGTH_OF_ID_VALUE,
     MAX_LENGTH_OF_NAME_VALUE,
     MAX_LENGTH_OF_URL_VALUE,
+    MAX_NUMBER_OF_FEEDBACK_TAGS,
     MIN_TIME_UNTIL_NEW_END_DATE,
 )
 from xngin.apiserver.routers.auth.signup_policy import normalize_domain
@@ -29,7 +31,13 @@ from xngin.apiserver.routers.common_api_types import (
     Impact,
     PaginatedResponse,
 )
-from xngin.apiserver.routers.common_enums import DataType, SignupMode, SnapshotStatus
+from xngin.apiserver.routers.common_enums import (
+    DataType,
+    FeedbackTag,
+    FeedbackVisibility,
+    SignupMode,
+    SnapshotStatus,
+)
 
 
 def validate_webhook_url(url: str) -> str:
@@ -685,3 +693,126 @@ class DeleteExperimentDataRequest(AdminApiBaseModel):
 
     assignments: Annotated[bool | None, Field(description="Delete related participant assignments.")] = None
     snapshots: Annotated[bool | None, Field(description="Delete related snapshots.")] = None
+
+
+class CreateFeedbackRequest(AdminApiBaseModel):
+    text: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=MAX_LENGTH_OF_FEEDBACK_TEXT,
+            description="The feedback or question.",
+        ),
+    ]
+    tags: Annotated[
+        list[FeedbackTag],
+        Field(
+            max_length=MAX_NUMBER_OF_FEEDBACK_TAGS,
+            description="The areas of Evidential the feedback is about. Repeated tags are removed.",
+        ),
+    ] = []
+    visibility: Annotated[
+        FeedbackVisibility,
+        Field(description="Who in the organization may see and change the feedback."),
+    ] = FeedbackVisibility.PRIVATE
+    signed: Annotated[
+        bool,
+        Field(
+            description=(
+                "When true, the author's email address is shown with the feedback. When false, the author is not "
+                "revealed to anyone."
+            )
+        ),
+    ] = True
+
+    @field_validator("text")
+    @classmethod
+    def normalize_text(cls, v: str) -> str:
+        """Strips surrounding whitespace and rejects text that is only whitespace."""
+        v = v.strip()
+        if not v:
+            raise ValueError("Feedback text must not be empty.")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def dedupe_tags(cls, v: list[FeedbackTag]) -> list[FeedbackTag]:
+        """Removes repeated tags, keeping the first occurrence of each."""
+        return list(dict.fromkeys(v))
+
+
+class UpdateFeedbackRequest(AdminApiBaseModel):
+    """Fields that are absent are left unchanged. Each field requires its own permission; see FeedbackSummary."""
+
+    text: Annotated[
+        str | None,
+        Field(
+            min_length=1,
+            max_length=MAX_LENGTH_OF_FEEDBACK_TEXT,
+            description="When present, replaces the feedback text.",
+        ),
+    ] = None
+    tags: Annotated[
+        list[FeedbackTag] | None,
+        Field(
+            max_length=MAX_NUMBER_OF_FEEDBACK_TAGS,
+            description="When present, replaces the tags. Repeated tags are removed.",
+        ),
+    ] = None
+    visibility: Annotated[
+        FeedbackVisibility | None, Field(description="When present, sets who may see the feedback. Author only.")
+    ] = None
+    signed: Annotated[
+        bool | None,
+        Field(description="When present, sets whether the author's email address is shown. Author only."),
+    ] = None
+    resolved: Annotated[bool | None, Field(description="When present, marks the feedback resolved or not.")] = None
+
+    @field_validator("text")
+    @classmethod
+    def normalize_text(cls, v: str | None) -> str | None:
+        """Strips surrounding whitespace and rejects text that is only whitespace."""
+        if v is None:
+            return None
+        v = v.strip()
+        if not v:
+            raise ValueError("Feedback text must not be empty.")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def dedupe_tags(cls, v: list[FeedbackTag] | None) -> list[FeedbackTag] | None:
+        """Removes repeated tags, keeping the first occurrence of each."""
+        return None if v is None else list(dict.fromkeys(v))
+
+
+class FeedbackSummary(AdminApiBaseModel):
+    id: Annotated[str, Field(description="The unique ID of the feedback.")]
+    organization_id: Annotated[str, Field(description="The organization the feedback was sent from.")]
+    organization_name: Annotated[str, Field(description="The name of the organization the feedback was sent from.")]
+    created_at: Annotated[datetime, Field(description="When the feedback was sent.")]
+    updated_at: Annotated[datetime, Field(description="When the feedback was last changed.")]
+    text: Annotated[str, Field(description="The feedback or question.")]
+    tags: Annotated[list[FeedbackTag], Field(description="The areas of Evidential the feedback is about.")]
+    visibility: Annotated[FeedbackVisibility, Field(description="Who in the organization may see the feedback.")]
+    signed: Annotated[bool, Field(description="Whether the author chose to show their email address.")]
+    resolved: Annotated[bool, Field(description="Whether the feedback has been marked resolved.")]
+    resolved_at: Annotated[datetime | None, Field(description="When the feedback was marked resolved.")]
+    author_email: Annotated[
+        str | None,
+        Field(description="The author's email address. Null when the feedback is unsigned or the author was deleted."),
+    ]
+    author_deleted: Annotated[
+        bool, Field(description="True when the feedback is signed and its author's user account has been deleted.")
+    ]
+    is_mine: Annotated[bool, Field(description="True when the caller wrote the feedback.")]
+    can_edit: Annotated[bool, Field(description="True when the caller may change the text and tags.")]
+    can_delete: Annotated[bool, Field(description="True when the caller may delete the feedback.")]
+    can_resolve: Annotated[bool, Field(description="True when the caller may mark the feedback resolved or not.")]
+    can_change_privacy: Annotated[
+        bool, Field(description="True when the caller may change the visibility and whether it is signed.")
+    ]
+
+
+class ListFeedbackResponse(PaginatedResponse, AdminApiBaseModel):
+    items: Annotated[list[FeedbackSummary], Field(description="The page of feedback, newest first.")]

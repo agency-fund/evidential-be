@@ -34,6 +34,7 @@ domain_settings_id_factory = unique_id_factory("d")
 event_id_factory = unique_id_factory("evt")
 experiment_id_factory = unique_id_factory("exp")
 experiment_filter_id_factory = unique_id_factory("eflt")
+feedback_id_factory = unique_id_factory("fb")
 organization_id_factory = unique_id_factory("o")
 snapshot_id_factory = unique_id_factory("sn")
 task_id_factory = unique_id_factory("task")
@@ -46,8 +47,13 @@ type SnapshotStatus = Literal["success", "failed"]
 
 type SignupMode = Literal["existing", "existing_and_domains", "anyone"]
 
+type FeedbackVisibility = Literal["private", "public_view", "public_edit"]
+
 # The longest email address the users table can store.
 MAX_LENGTH_OF_USER_EMAIL = 255
+
+# The longest feedback text the feedback table can store.
+MAX_LENGTH_OF_FEEDBACK_TEXT = 5000
 
 # The primary key of the only row permitted in the server_settings table.
 SERVER_SETTINGS_ID = "singleton"
@@ -60,6 +66,7 @@ class Base(DeclarativeBase):
         datetime: sqlalchemy.TIMESTAMP(timezone=True),
         SnapshotStatus: sqlalchemy.String(16),
         SignupMode: sqlalchemy.String(32),
+        FeedbackVisibility: sqlalchemy.String(16),
     }
 
     def to_dict(self):
@@ -104,6 +111,7 @@ class Organization(Base):
     datasources: Mapped[list[Datasource]] = relationship(back_populates="organization", cascade="all, delete-orphan")
     events: Mapped[list[Event]] = relationship(back_populates="organization", cascade="all, delete-orphan")
     webhooks: Mapped[list[Webhook]] = relationship(back_populates="organization", cascade="all, delete-orphan")
+    feedback: Mapped[list[Feedback]] = relationship(back_populates="organization", cascade="all, delete-orphan")
     # We allow only 1 Turn connection per organization
     turn_connection: Mapped[TurnConnection | None] = relationship(
         back_populates="organization", cascade="all, delete-orphan", uselist=False
@@ -231,6 +239,40 @@ class Event(Base):
         return TypeAdapter(EventDataTypes).validate_python(self.data)
 
     __table_args__ = (Index("event_stream", "organization_id", created_at),)
+
+
+class Feedback(Base):
+    """Feedback, or a request for help, that a user sent about Evidential.
+
+    The author is stored even when the feedback is unsigned, so that they can still edit and delete it. Whether the
+    author is revealed is decided by the API (see admin_feedback.py), not here.
+    """
+
+    __tablename__ = "feedback"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default=feedback_id_factory)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    # User ID can be None if the user is deleted
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    text: Mapped[str] = mapped_column(String(MAX_LENGTH_OF_FEEDBACK_TEXT))
+    tags: Mapped[list[str]] = mapped_column(ARRAY(String(64)), server_default="{}")
+    visibility: Mapped[FeedbackVisibility] = mapped_column(server_default="private")
+    signed: Mapped[bool] = mapped_column(server_default=sqlalchemy.sql.true())
+    resolved_at: Mapped[datetime | None] = mapped_column()
+
+    created_at: Mapped[datetime] = mapped_column(server_default=sqlalchemy.sql.func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=sqlalchemy.sql.func.now(),
+        onupdate=sqlalchemy.sql.func.now(),
+    )
+
+    organization: Mapped[Organization] = relationship(back_populates="feedback")
+    user: Mapped[User | None] = relationship()
+
+    __table_args__ = (
+        Index("ix_feedback_org_created", "organization_id", created_at),
+        CheckConstraint("visibility IN ('private', 'public_view', 'public_edit')", name="ck_feedback_visibility"),
+    )
 
 
 class Task(Base):

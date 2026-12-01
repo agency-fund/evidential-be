@@ -24,6 +24,7 @@ from sqlalchemy.orm import QueryableAttribute, Session, selectinload
 
 from xngin.apiserver.dependencies import xngin_sync_db_session
 from xngin.apiserver.request_context_middleware import add_request_fields
+from xngin.apiserver.routers.admin.admin_feedback import feedback_permissions
 from xngin.apiserver.routers.auth.auth_dependencies import require_user_from_token
 from xngin.apiserver.routers.preloads import (
     EXPERIMENT_ARMS_WITH_STATS,
@@ -35,7 +36,7 @@ from xngin.apiserver.routers.preloads import (
 from xngin.apiserver.sqla import tables
 
 # Path parameters whose values are added to the request's log context.
-_LOGGED_PATH_PARAMS = ("organization_id", "datasource_id", "experiment_id")
+_LOGGED_PATH_PARAMS = ("organization_id", "datasource_id", "experiment_id", "feedback_id")
 
 
 def add_path_params_to_request_context(request: Request) -> None:
@@ -304,6 +305,25 @@ def webhook(
     if wh is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook not found")
     return wh
+
+
+def feedback(
+    feedback_id: Annotated[str, Path()],
+    org: Annotated[tables.Organization, Depends(organization)],
+    session: Annotated[Session, Depends(xngin_sync_db_session)],
+    user: Annotated[tables.User, Depends(require_user_from_token)],
+) -> tables.Feedback:
+    """
+    Resolves the feedback a route names. Raises 404 if the caller may not view it.
+    """
+    fb = session.scalar(
+        select(tables.Feedback)
+        .where(tables.Feedback.id == feedback_id, tables.Feedback.organization_id == org.id)
+        .options(selectinload(tables.Feedback.user))
+    )
+    if fb is None or not feedback_permissions(user, fb).can_view:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback not found.")
+    return fb
 
 
 def event(

@@ -390,3 +390,33 @@ class SnapshotStatus(enum.StrEnum):
 
     SUCCESS = "success"
     FAILED = "failed"
+
+
+class FeedbackVisibility(enum.StrEnum):
+    """Who may see, and who may change, a feedback item.
+
+    The author and privileged users may always see it.
+
+    - `private`: no one else in the organization may see it.
+    - `public_view`: everyone in the organization may see it, but only its author and privileged users may change it.
+    - `public_edit`: everyone in the organization may see it, edit its text and tags, and delete it.
+    """
+
+    PRIVATE = "private"
+    PUBLIC_VIEW = "public_view"
+    PUBLIC_EDIT = "public_edit"
+
+
+class FeedbackTag(enum.StrEnum):
+    """The area of Evidential that a feedback item is about."""
+
+    EXPERIMENT_DESIGN = "experiment_design"
+    DATASOURCE_SETUP = "datasource_setup"
+    EXPERIMENT_TRACKING = "experiment_tracking"
+    ASSIGNMENTS = "assignments"
+    INTEGRATIONS = "integrations"
+    ORGANIZATION_SETTINGS = "organization_settings"
+    BUG = "bug"
+    FEATURE_REQUEST = "feature_request"
+    HELP = "help"
+    OTHER = "other"
