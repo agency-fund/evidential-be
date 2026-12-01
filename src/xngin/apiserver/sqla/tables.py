@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeEngine
 
+from xngin.apiserver.limits import MAX_LENGTH_OF_FEEDBACK_TEXT
 from xngin.apiserver.settings import DatasourceConfig, EncryptedDsn
 from xngin.events import EventDataTypes
 from xngin.xsecrets import secretservice
@@ -47,13 +48,8 @@ type SnapshotStatus = Literal["success", "failed"]
 
 type SignupMode = Literal["existing", "existing_and_domains", "anyone"]
 
-type FeedbackVisibility = Literal["private", "public_view", "public_edit"]
-
 # The longest email address the users table can store.
 MAX_LENGTH_OF_USER_EMAIL = 255
-
-# The longest feedback text the feedback table can store.
-MAX_LENGTH_OF_FEEDBACK_TEXT = 5000
 
 # The primary key of the only row permitted in the server_settings table.
 SERVER_SETTINGS_ID = "singleton"
@@ -66,7 +62,6 @@ class Base(DeclarativeBase):
         datetime: sqlalchemy.TIMESTAMP(timezone=True),
         SnapshotStatus: sqlalchemy.String(16),
         SignupMode: sqlalchemy.String(32),
-        FeedbackVisibility: sqlalchemy.String(16),
     }
 
     def to_dict(self):
@@ -242,10 +237,9 @@ class Event(Base):
 
 
 class Feedback(Base):
-    """Feedback, or a request for help, that a user sent about Evidential.
+    """Feedback, or a request for help, that a member of an organization sent about Evidential.
 
-    The author is stored even when the feedback is unsigned, so that they can still edit and delete it. Whether the
-    author is revealed is decided by the API (see admin_feedback.py), not here.
+    Any member may send feedback; only privileged users may read, resolve, or delete it.
     """
 
     __tablename__ = "feedback"
@@ -256,8 +250,6 @@ class Feedback(Base):
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     text: Mapped[str] = mapped_column(String(MAX_LENGTH_OF_FEEDBACK_TEXT))
     tags: Mapped[list[str]] = mapped_column(ARRAY(String(64)), server_default="{}")
-    visibility: Mapped[FeedbackVisibility] = mapped_column(server_default="private")
-    signed: Mapped[bool] = mapped_column(server_default=sqlalchemy.sql.true())
     resolved_at: Mapped[datetime | None] = mapped_column()
 
     created_at: Mapped[datetime] = mapped_column(server_default=sqlalchemy.sql.func.now())
@@ -269,10 +261,7 @@ class Feedback(Base):
     organization: Mapped[Organization] = relationship(back_populates="feedback")
     user: Mapped[User | None] = relationship()
 
-    __table_args__ = (
-        Index("ix_feedback_org_created", "organization_id", created_at),
-        CheckConstraint("visibility IN ('private', 'public_view', 'public_edit')", name="ck_feedback_visibility"),
-    )
+    __table_args__ = (Index("ix_feedback_org_created", "organization_id", created_at),)
 
 
 class Task(Base):

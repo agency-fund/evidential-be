@@ -114,11 +114,6 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     WebhookSummary,
 )
 from xngin.apiserver.routers.admin.admin_common import create_organization_impl
-from xngin.apiserver.routers.admin.admin_feedback import (
-    convert_feedback_to_summary,
-    feedback_permissions,
-    visible_feedback_filter,
-)
 from xngin.apiserver.routers.admin.generic_handlers import handle_delete
 from xngin.apiserver.routers.auth.auth_api_types import CallerIdentity
 from xngin.apiserver.routers.auth.auth_dependencies import require_user_from_token
@@ -1061,7 +1056,6 @@ type FeedbackResolvedFilter = Annotated[
 
 def _list_feedback(
     session: Session,
-    user: tables.User,
     stmt: Select[tuple[tables.Feedback]],
     pagination: PaginationQuery,
     resolved: bool | None,
@@ -1076,7 +1070,7 @@ def _list_feedback(
     rows = list(session.scalars(stmt))
     rows, next_page_token = build_next_page_token(rows, pagination.page_size, FEEDBACK_ORDERING)
     return ListFeedbackResponse(
-        items=[convert_feedback_to_summary(user, fb) for fb in rows],
+        items=[adeps.convert_feedback_to_summary(fb) for fb in rows],
         next_page_token=next_page_token,
     )
 
@@ -1088,41 +1082,39 @@ def create_feedback(
     user: Annotated[tables.User, Depends(require_user_from_token)],
     body: Annotated[CreateFeedbackRequest, Body(...)],
 ) -> FeedbackSummary:
-    """Sends feedback, or a request for help, from an organization."""
+    """Sends feedback, or a request for help, from an organization. Any member of the organization may send feedback."""
     feedback = tables.Feedback(
         organization_id=organization.id,
         user_id=user.id,
         text=body.text,
         tags=[tag.value for tag in body.tags],
-        visibility=body.visibility.value,
-        signed=body.signed,
     )
     session.add(feedback)
     session.commit()
     session.refresh(feedback)
-    return convert_feedback_to_summary(user, feedback)
+    return adeps.convert_feedback_to_summary(feedback)
 
 
 @router.get("/organizations/{organization_id}/feedback")
 def list_organization_feedback(
     organization: Annotated[tables.Organization, Depends(adeps.organization)],
     session: Annotated[Session, Depends(xngin_sync_db_session)],
-    user: Annotated[tables.User, Depends(require_user_from_token)],
+    _caller: Annotated[tables.User, Depends(adeps.privileged_caller)],
     pagination: Annotated[PaginationQuery, Depends(pagination_query_params)],
     resolved: FeedbackResolvedFilter = None,
 ) -> ListFeedbackResponse:
-    """Lists the feedback in an organization that the caller may see, newest first."""
-    stmt = select(tables.Feedback).where(
-        tables.Feedback.organization_id == organization.id,
-        visible_feedback_filter(user),
-    )
-    return _list_feedback(session, user, stmt, pagination, resolved)
+    """Lists the feedback in an organization, newest first.
+
+    Privileged users only.
+    """
+    stmt = select(tables.Feedback).where(tables.Feedback.organization_id == organization.id)
+    return _list_feedback(session, stmt, pagination, resolved)
 
 
 @router.get("/feedback")
 def list_all_feedback(
     session: Annotated[Session, Depends(xngin_sync_db_session)],
-    user: Annotated[tables.User, Depends(adeps.privileged_caller)],
+    _caller: Annotated[tables.User, Depends(adeps.privileged_caller)],
     pagination: Annotated[PaginationQuery, Depends(pagination_query_params)],
     resolved: FeedbackResolvedFilter = None,
 ) -> ListFeedbackResponse:
@@ -1130,7 +1122,7 @@ def list_all_feedback(
 
     Privileged users only.
     """
-    return _list_feedback(session, user, select(tables.Feedback), pagination, resolved)
+    return _list_feedback(session, select(tables.Feedback), pagination, resolved)
 
 
 @router.patch(
@@ -1140,37 +1132,16 @@ def list_all_feedback(
 def update_feedback(
     feedback: Annotated[tables.Feedback, Depends(adeps.feedback)],
     session: Annotated[Session, Depends(xngin_sync_db_session)],
-    user: Annotated[tables.User, Depends(require_user_from_token)],
     body: Annotated[UpdateFeedbackRequest, Body(...)],
 ):
-    """Updates feedback. Fields that are absent are left unchanged.
+    """Marks feedback resolved or not resolved.
 
-    Changing `text` or `tags` requires permission to edit, `resolved` requires permission to resolve, and `visibility`
-    and `signed` may be changed only by the author. Returns 403 if any field present is not permitted.
+    Privileged users only. Resolving feedback that is already resolved keeps the original resolved time.
     """
-    permissions = feedback_permissions(user, feedback)
-    if (body.text is not None or body.tags is not None) and not permissions.can_edit:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You may not edit this feedback.")
-    if body.resolved is not None and not permissions.can_resolve:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You may not resolve this feedback.")
-    if (body.visibility is not None or body.signed is not None) and not permissions.can_change_privacy:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the author may change who can see this feedback or whether it is signed.",
-        )
-
-    if body.text is not None:
-        feedback.text = body.text
-    if body.tags is not None:
-        feedback.tags = [tag.value for tag in body.tags]
-    if body.visibility is not None:
-        feedback.visibility = body.visibility.value
-    if body.signed is not None:
-        feedback.signed = body.signed
-    if body.resolved is True and feedback.resolved_at is None:
-        feedback.resolved_at = datetime.now(UTC)
-    elif body.resolved is False:
+    if not body.resolved:
         feedback.resolved_at = None
+    elif feedback.resolved_at is None:
+        feedback.resolved_at = datetime.now(UTC)
     session.commit()
     return GENERIC_SUCCESS
 
@@ -1183,26 +1154,26 @@ def delete_feedback(
     feedback_id: str,
     organization: Annotated[tables.Organization, Depends(adeps.organization)],
     session: Annotated[Session, Depends(xngin_sync_db_session)],
-    user: Annotated[tables.User, Depends(require_user_from_token)],
+    _caller: Annotated[tables.User, Depends(adeps.privileged_caller)],
     allow_missing: Annotated[
         bool,
         Query(description="If true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
-    """Deletes feedback. Feedback that the caller may not see is treated as missing."""
+    """Deletes feedback.
+
+    Privileged users only.
+    """
     feedback = session.scalar(
         select(tables.Feedback).where(
             tables.Feedback.id == feedback_id,
             tables.Feedback.organization_id == organization.id,
         )
     )
-    permissions = feedback_permissions(user, feedback) if feedback is not None else None
-    if feedback is None or permissions is None or not permissions.can_view:
+    if feedback is None:
         if allow_missing:
             return GENERIC_SUCCESS
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback not found.")
-    if not permissions.can_delete:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You may not delete this feedback.")
     session.delete(feedback)
     session.commit()
     return GENERIC_SUCCESS

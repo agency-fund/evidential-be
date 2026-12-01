@@ -13,7 +13,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     UpdateFeedbackRequest,
 )
 from xngin.apiserver.routers.auth.auth_dependencies import UNPRIVILEGED_EMAIL, UNPRIVILEGED_EMAIL_2
-from xngin.apiserver.routers.common_enums import FeedbackTag, FeedbackVisibility
+from xngin.apiserver.routers.common_enums import FeedbackTag
 from xngin.apiserver.testing.admin_api_client import AdminAPIClient
 from xngin.apiserver.testing.assertions import expect_status_code
 
@@ -28,16 +28,11 @@ def _make_shared_org(owner: AdminAPIClient, name: str) -> str:
 
 
 def _create_feedback(
-    client: AdminAPIClient,
-    org_id: str,
-    *,
-    text: str = "The power calculation page is confusing.",
-    visibility: FeedbackVisibility = FeedbackVisibility.PRIVATE,
-    signed: bool = True,
+    client: AdminAPIClient, org_id: str, *, text: str = "The power calculation page is confusing."
 ) -> FeedbackSummary:
     return client.create_feedback(
         organization_id=org_id,
-        body=CreateFeedbackRequest(text=text, visibility=visibility, signed=signed),
+        body=CreateFeedbackRequest(text=text),
     ).data
 
 
@@ -47,8 +42,8 @@ def _only_item(client: AdminAPIClient, org_id: str) -> FeedbackSummary:
     return items[0]
 
 
-def test_feedback_lifecycle_as_author(aclient_unpriv: AdminAPIClient):
-    org_id = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-lifecycle")).data.id
+def test_member_can_send_but_not_read_resolve_or_delete(aclient_unpriv: AdminAPIClient):
+    org_id = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-member")).data.id
 
     created = aclient_unpriv.create_feedback(
         organization_id=org_id,
@@ -59,201 +54,80 @@ def test_feedback_lifecycle_as_author(aclient_unpriv: AdminAPIClient):
     ).data
     assert created.text == "How do I add a metric?"
     assert created.tags == [FeedbackTag.HELP, FeedbackTag.EXPERIMENT_DESIGN]
-    assert created.visibility == FeedbackVisibility.PRIVATE
-    assert created.signed is True
     assert created.author_email == UNPRIVILEGED_EMAIL
     assert created.author_deleted is False
-    assert created.organization_name == "feedback-lifecycle"
+    assert created.organization_name == "feedback-member"
     assert created.resolved is False
     assert created.resolved_at is None
-    assert created.is_mine is True
-    assert created.can_edit and created.can_delete and created.can_resolve and created.can_change_privacy
 
-    listed = _only_item(aclient_unpriv, org_id)
-    assert listed == created
+    with expect_status_code(403):
+        aclient_unpriv.list_organization_feedback(organization_id=org_id)
+    with expect_status_code(403):
+        aclient_unpriv.list_all_feedback()
+    with expect_status_code(403):
+        aclient_unpriv.update_feedback(
+            organization_id=org_id, feedback_id=created.id, body=UpdateFeedbackRequest(resolved=True)
+        )
+    with expect_status_code(403):
+        aclient_unpriv.delete_feedback(organization_id=org_id, feedback_id=created.id)
+    with expect_status_code(403):
+        aclient_unpriv.delete_feedback(organization_id=org_id, feedback_id=created.id, allow_missing=True)
 
-    aclient_unpriv.update_feedback(
-        organization_id=org_id,
-        feedback_id=created.id,
-        body=UpdateFeedbackRequest(
-            text="How do I add a ratio metric?",
-            tags=[FeedbackTag.BUG],
-            visibility=FeedbackVisibility.PUBLIC_EDIT,
-            signed=False,
-        ),
-    )
-    updated = _only_item(aclient_unpriv, org_id)
-    assert updated.text == "How do I add a ratio metric?"
-    assert updated.tags == [FeedbackTag.BUG]
-    assert updated.visibility == FeedbackVisibility.PUBLIC_EDIT
-    assert updated.signed is False
-    assert updated.author_email is None
-    assert updated.is_mine is True
+
+def test_non_member_cannot_send_feedback(aclient_unpriv: AdminAPIClient, aclient_unpriv_2: AdminAPIClient):
+    org_id = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-private-org")).data.id
+    with expect_status_code(404):
+        _create_feedback(aclient_unpriv_2, org_id)
+
+
+def test_privileged_lifecycle(aclient: AdminAPIClient, aclient_unpriv: AdminAPIClient):
+    org_id = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-lifecycle")).data.id
+    created = _create_feedback(aclient_unpriv, org_id)
+
+    # The privileged user is not a member of the organization but can still see its feedback.
+    assert _only_item(aclient, org_id) == created
 
     # Resolving sets resolved_at; resolving again keeps the original time; unresolving clears it.
-    aclient_unpriv.update_feedback(
-        organization_id=org_id, feedback_id=created.id, body=UpdateFeedbackRequest(resolved=True)
-    )
-    resolved = _only_item(aclient_unpriv, org_id)
+    aclient.update_feedback(organization_id=org_id, feedback_id=created.id, body=UpdateFeedbackRequest(resolved=True))
+    resolved = _only_item(aclient, org_id)
     assert resolved.resolved is True
     assert resolved.resolved_at is not None
-    aclient_unpriv.update_feedback(
-        organization_id=org_id, feedback_id=created.id, body=UpdateFeedbackRequest(resolved=True)
-    )
-    assert _only_item(aclient_unpriv, org_id).resolved_at == resolved.resolved_at
-    aclient_unpriv.update_feedback(
-        organization_id=org_id, feedback_id=created.id, body=UpdateFeedbackRequest(resolved=False)
-    )
-    unresolved = _only_item(aclient_unpriv, org_id)
+    aclient.update_feedback(organization_id=org_id, feedback_id=created.id, body=UpdateFeedbackRequest(resolved=True))
+    assert _only_item(aclient, org_id).resolved_at == resolved.resolved_at
+    aclient.update_feedback(organization_id=org_id, feedback_id=created.id, body=UpdateFeedbackRequest(resolved=False))
+    unresolved = _only_item(aclient, org_id)
     assert unresolved.resolved is False
     assert unresolved.resolved_at is None
 
-    aclient_unpriv.delete_feedback(organization_id=org_id, feedback_id=created.id)
-    assert aclient_unpriv.list_organization_feedback(organization_id=org_id).data.items == []
+    aclient.delete_feedback(organization_id=org_id, feedback_id=created.id)
+    assert aclient.list_organization_feedback(organization_id=org_id).data.items == []
     with expect_status_code(404):
-        aclient_unpriv.delete_feedback(organization_id=org_id, feedback_id=created.id)
-    aclient_unpriv.delete_feedback(organization_id=org_id, feedback_id=created.id, allow_missing=True)
+        aclient.delete_feedback(organization_id=org_id, feedback_id=created.id)
+    aclient.delete_feedback(organization_id=org_id, feedback_id=created.id, allow_missing=True)
     with expect_status_code(404):
-        aclient_unpriv.update_feedback(
-            organization_id=org_id, feedback_id=created.id, body=UpdateFeedbackRequest(text="gone")
-        )
-
-
-@pytest.mark.parametrize(
-    ("visibility", "member_can_view", "member_can_edit"),
-    [
-        (FeedbackVisibility.PRIVATE, False, False),
-        (FeedbackVisibility.PUBLIC_VIEW, True, False),
-        (FeedbackVisibility.PUBLIC_EDIT, True, True),
-    ],
-)
-def test_feedback_permissions_by_visibility(
-    aclient: AdminAPIClient,
-    aclient_unpriv: AdminAPIClient,
-    aclient_unpriv_2: AdminAPIClient,
-    visibility: FeedbackVisibility,
-    member_can_view: bool,
-    member_can_edit: bool,
-):
-    org_id = _make_shared_org(aclient_unpriv, f"feedback-perms-{visibility}")
-    fb = _create_feedback(aclient_unpriv, org_id, visibility=visibility)
-
-    # Another member of the organization.
-    member_items = aclient_unpriv_2.list_organization_feedback(organization_id=org_id).data.items
-    if not member_can_view:
-        assert member_items == []
-        with expect_status_code(404):
-            aclient_unpriv_2.update_feedback(
-                organization_id=org_id, feedback_id=fb.id, body=UpdateFeedbackRequest(text="x")
-            )
-        with expect_status_code(404):
-            aclient_unpriv_2.delete_feedback(organization_id=org_id, feedback_id=fb.id)
-    else:
-        [item] = member_items
-        assert item.is_mine is False
-        assert item.author_email == UNPRIVILEGED_EMAIL
-        assert item.can_edit is member_can_edit
-        assert item.can_delete is member_can_edit
-        assert item.can_resolve is False
-        assert item.can_change_privacy is False
-        with expect_status_code(403):
-            aclient_unpriv_2.update_feedback(
-                organization_id=org_id, feedback_id=fb.id, body=UpdateFeedbackRequest(resolved=True)
-            )
-        with expect_status_code(403):
-            aclient_unpriv_2.update_feedback(
-                organization_id=org_id,
-                feedback_id=fb.id,
-                body=UpdateFeedbackRequest(visibility=FeedbackVisibility.PRIVATE),
-            )
-        if member_can_edit:
-            aclient_unpriv_2.update_feedback(
-                organization_id=org_id,
-                feedback_id=fb.id,
-                body=UpdateFeedbackRequest(text="Edited by a teammate", tags=[FeedbackTag.OTHER]),
-            )
-            assert _only_item(aclient_unpriv, org_id).text == "Edited by a teammate"
-        else:
-            with expect_status_code(403):
-                aclient_unpriv_2.update_feedback(
-                    organization_id=org_id, feedback_id=fb.id, body=UpdateFeedbackRequest(text="x")
-                )
-            with expect_status_code(403):
-                aclient_unpriv_2.delete_feedback(organization_id=org_id, feedback_id=fb.id)
-
-    # A privileged user who is not a member may see, edit and resolve anything, but not change privacy.
-    admin_item = _only_item(aclient, org_id)
-    assert admin_item.is_mine is False
-    assert admin_item.can_edit and admin_item.can_delete and admin_item.can_resolve
-    assert admin_item.can_change_privacy is False
-    aclient.update_feedback(
-        organization_id=org_id,
-        feedback_id=fb.id,
-        body=UpdateFeedbackRequest(text="Edited by Evidential", resolved=True),
-    )
-    after_admin_edit = _only_item(aclient_unpriv, org_id)
-    assert after_admin_edit.text == "Edited by Evidential"
-    assert after_admin_edit.resolved is True
-    with expect_status_code(403):
         aclient.update_feedback(
-            organization_id=org_id,
-            feedback_id=fb.id,
-            body=UpdateFeedbackRequest(visibility=FeedbackVisibility.PUBLIC_EDIT),
+            organization_id=org_id, feedback_id=created.id, body=UpdateFeedbackRequest(resolved=True)
         )
-    with expect_status_code(403):
-        aclient.update_feedback(organization_id=org_id, feedback_id=fb.id, body=UpdateFeedbackRequest(signed=False))
-
-    deleter = aclient_unpriv_2 if member_can_edit else aclient
-    deleter.delete_feedback(organization_id=org_id, feedback_id=fb.id)
-    assert aclient_unpriv.list_organization_feedback(organization_id=org_id).data.items == []
 
 
-def test_unsigned_feedback_hides_author_from_everyone(
-    aclient: AdminAPIClient, aclient_unpriv: AdminAPIClient, aclient_unpriv_2: AdminAPIClient
+def test_privileged_cannot_reach_feedback_through_another_organization(
+    aclient: AdminAPIClient, aclient_unpriv: AdminAPIClient
 ):
-    org_id = _make_shared_org(aclient_unpriv, "feedback-unsigned")
-    fb = _create_feedback(aclient_unpriv, org_id, visibility=FeedbackVisibility.PUBLIC_VIEW, signed=False)
-    assert fb.author_email is None
-    assert fb.is_mine is True
+    org_id = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-home")).data.id
+    other_org_id = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-other")).data.id
+    fb = _create_feedback(aclient_unpriv, org_id)
 
-    for client in (aclient, aclient_unpriv_2):
-        item = _only_item(client, org_id)
-        assert item.author_email is None
-        assert item.author_deleted is False
-        assert item.is_mine is False
-
-
-def test_feedback_is_scoped_to_organization_members(aclient_unpriv: AdminAPIClient, aclient_unpriv_2: AdminAPIClient):
-    org_id = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-private-org")).data.id
-    fb = _create_feedback(aclient_unpriv, org_id, visibility=FeedbackVisibility.PUBLIC_EDIT)
-    other_org_id = aclient_unpriv_2.create_organizations(body=CreateOrganizationRequest(name="feedback-other")).data.id
-
-    # A non-member cannot reach the organization at all.
     with expect_status_code(404):
-        aclient_unpriv_2.list_organization_feedback(organization_id=org_id)
-    with expect_status_code(404):
-        _create_feedback(aclient_unpriv_2, org_id)
-    with expect_status_code(404):
-        aclient_unpriv_2.update_feedback(
-            organization_id=org_id, feedback_id=fb.id, body=UpdateFeedbackRequest(text="x")
-        )
-
-    # Nor can they reach the feedback through an organization they do belong to.
-    with expect_status_code(404):
-        aclient_unpriv_2.update_feedback(
-            organization_id=other_org_id, feedback_id=fb.id, body=UpdateFeedbackRequest(text="x")
+        aclient.update_feedback(
+            organization_id=other_org_id, feedback_id=fb.id, body=UpdateFeedbackRequest(resolved=True)
         )
     with expect_status_code(404):
-        aclient_unpriv_2.delete_feedback(organization_id=other_org_id, feedback_id=fb.id)
-    assert _only_item(aclient_unpriv, org_id).text == fb.text
+        aclient.delete_feedback(organization_id=other_org_id, feedback_id=fb.id)
+    assert aclient.list_organization_feedback(organization_id=other_org_id).data.items == []
+    assert _only_item(aclient, org_id).id == fb.id
 
 
-def test_list_all_feedback_is_privileged_only(
-    aclient: AdminAPIClient, aclient_unpriv: AdminAPIClient, aclient_unpriv_2: AdminAPIClient
-):
-    with expect_status_code(403):
-        aclient_unpriv.list_all_feedback()
-
+def test_list_all_feedback(aclient: AdminAPIClient, aclient_unpriv: AdminAPIClient, aclient_unpriv_2: AdminAPIClient):
     org_a = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-all-a")).data.id
     org_b = aclient_unpriv_2.create_organizations(body=CreateOrganizationRequest(name="feedback-all-b")).data.id
     fb_a = _create_feedback(aclient_unpriv, org_a)
@@ -266,22 +140,22 @@ def test_list_all_feedback_is_privileged_only(
     assert [i.id for i in aclient.list_all_feedback(resolved=True).data.items] == [fb_b.id]
 
 
-def test_list_feedback_filters_and_paginates_newest_first(aclient_unpriv: AdminAPIClient):
+def test_list_feedback_filters_and_paginates_newest_first(aclient: AdminAPIClient, aclient_unpriv: AdminAPIClient):
     org_id = aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name="feedback-pages")).data.id
     created = [_create_feedback(aclient_unpriv, org_id, text=f"feedback {i}") for i in range(3)]
-    aclient_unpriv.update_feedback(
+    aclient.update_feedback(
         organization_id=org_id, feedback_id=created[0].id, body=UpdateFeedbackRequest(resolved=True)
     )
 
-    unresolved = aclient_unpriv.list_organization_feedback(organization_id=org_id, resolved=False).data.items
+    unresolved = aclient.list_organization_feedback(organization_id=org_id, resolved=False).data.items
     assert {i.id for i in unresolved} == {created[1].id, created[2].id}
-    resolved = aclient_unpriv.list_organization_feedback(organization_id=org_id, resolved=True).data.items
+    resolved = aclient.list_organization_feedback(organization_id=org_id, resolved=True).data.items
     assert [i.id for i in resolved] == [created[0].id]
 
-    page_1 = aclient_unpriv.list_organization_feedback(organization_id=org_id, page_size=2).data
+    page_1 = aclient.list_organization_feedback(organization_id=org_id, page_size=2).data
     assert len(page_1.items) == 2
     assert page_1.next_page_token
-    page_2 = aclient_unpriv.list_organization_feedback(
+    page_2 = aclient.list_organization_feedback(
         organization_id=org_id, page_size=2, page_token=page_1.next_page_token
     ).data
     assert len(page_2.items) == 1
@@ -300,7 +174,6 @@ def test_list_feedback_filters_and_paginates_newest_first(aclient_unpriv: AdminA
         {"text": "x" * 5001},
         {"text": "ok", "tags": ["not_a_tag"]},
         {"text": "ok", "tags": ["bug"] * 11},
-        {"text": "ok", "visibility": "everyone"},
         {"text": "ok", "unknown_field": True},
     ],
 )
@@ -315,19 +188,13 @@ def test_feedback_is_kept_when_its_author_is_deleted(
     aclient: AdminAPIClient, aclient_unpriv: AdminAPIClient, aclient_unpriv_2: AdminAPIClient
 ):
     org_id = _make_shared_org(aclient_unpriv, "feedback-deleted-author")
-    signed = _create_feedback(aclient_unpriv_2, org_id, text="signed", visibility=FeedbackVisibility.PUBLIC_VIEW)
-    unsigned = _create_feedback(
-        aclient_unpriv_2, org_id, text="unsigned", visibility=FeedbackVisibility.PUBLIC_VIEW, signed=False
-    )
+    fb = _create_feedback(aclient_unpriv_2, org_id)
 
     author_id = next(u.id for u in aclient.list_users().data.items if u.email == UNPRIVILEGED_EMAIL_2)
     aclient.delete_user(user_id=author_id)
 
-    by_id = {i.id: i for i in aclient_unpriv.list_organization_feedback(organization_id=org_id).data.items}
-    assert by_id[signed.id].author_email is None
-    assert by_id[signed.id].author_deleted is True
-    assert by_id[signed.id].is_mine is False
-    assert by_id[unsigned.id].author_deleted is False
-    # With the author gone, only privileged users may still remove it.
-    assert by_id[signed.id].can_delete is False
-    aclient.delete_feedback(organization_id=org_id, feedback_id=signed.id)
+    kept = _only_item(aclient, org_id)
+    assert kept.id == fb.id
+    assert kept.author_email is None
+    assert kept.author_deleted is True
+    aclient.delete_feedback(organization_id=org_id, feedback_id=fb.id)

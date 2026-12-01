@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from xngin.apiserver.routers.common_enums import FeedbackVisibility, SignupMode
+from xngin.apiserver.routers.common_enums import SignupMode
 from xngin.apiserver.settings import RemoteDatabaseConfig
 from xngin.apiserver.sqla import tables
 
@@ -49,7 +49,3 @@ def test_remote_database_config_rejects_unknown_keys(config):
 
 def test_signup_mode_values_match_the_api_enum():
     assert set(typing.get_args(tables.SignupMode.__value__)) == {mode.value for mode in SignupMode}
-
-
-def test_feedback_visibility_values_match_the_api_enum():
-    assert set(typing.get_args(tables.FeedbackVisibility.__value__)) == {v.value for v in FeedbackVisibility}
