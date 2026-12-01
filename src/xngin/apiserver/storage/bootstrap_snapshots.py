@@ -1,6 +1,7 @@
 """Helpers for generating fake frequentist snapshot data."""
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import cycle
@@ -62,6 +63,115 @@ LATE_BREAKOUT = HistoricalSnapshotProfile(
     baseline_scale=0.1,
     std_error_start=0.95,
     std_error_end=0.22,
+)
+
+
+def _mean_se(variance: float, n: int) -> float:
+    return math.sqrt(variance / n)
+
+
+def _difference_se(variance_a: float, variance_b: float, n: int) -> float:
+    return math.sqrt(variance_a / n + variance_b / n)
+
+
+def _bernoulli_variance(rate: float) -> float:
+    return rate * (1.0 - rate)
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptedArmEffect:
+    """One arm's estimate at the final sample size.
+
+    For the baseline arm, estimate is its mean and std_error is that mean's standard error. For every
+    other arm, estimate is the difference from the baseline and std_error is the difference's.
+    """
+
+    estimate: float
+    std_error: float
+
+
+def _binary_effect(rate: float, *, baseline_rate: float | None, n: int) -> ScriptedArmEffect:
+    """n is the arm's sample size the standard error is calibrated to."""
+    variance = _bernoulli_variance(rate)
+    if baseline_rate is None:
+        return ScriptedArmEffect(rate, _mean_se(variance, n))
+    return ScriptedArmEffect(rate - baseline_rate, _difference_se(_bernoulli_variance(baseline_rate), variance, n))
+
+
+def _continuous_effect(mean: float, *, baseline_mean: float | None, variance: float, n: int) -> ScriptedArmEffect:
+    """n is the arm's sample size the standard error is calibrated to."""
+    if baseline_mean is None:
+        return ScriptedArmEffect(mean, _mean_se(variance, n))
+    return ScriptedArmEffect(mean - baseline_mean, _difference_se(variance, variance, n))
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptedMetricTrend:
+    """Per-arm effects for one metric. Standard errors are at participant_end; earlier snapshots scale them.
+
+    arms follows the experiment's design-spec order, and the first arm is the baseline.
+    mean_noise_sd is the day-7 wobble in each arm's mean; earlier days scale it like a standard error.
+    Continuous metrics also multiply the standard error by 1 + N(0, profile.se_noise_sd).
+    """
+
+    metric_name: str
+    arms: tuple[ScriptedArmEffect, ...]
+    continuous: bool = False
+    mean_noise_sd: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptedSnapshotProfile:
+    """A deterministic snapshot series. Effects stay put while standard errors shrink as n grows.
+
+    With arrival_noise_sd, daily arrivals wobble around an even split of the gain from participant_start to
+    participant_end, and the last day lands on participant_end. Each metric's mean_noise_sd wobbles that
+    metric's arm means. Continuous metrics also multiply the standard error by 1 + N(0, se_noise_sd).
+    """
+
+    snapshot_count: int
+    start_days_ago: int
+    participant_start: int
+    participant_end: int
+    metrics: tuple[ScriptedMetricTrend, ...]
+    seed: int = 0
+    arrival_noise_sd: float = 0.0
+    se_noise_sd: float = 0.0
+
+
+_N_USERS = 200
+ENGAGEMENT_INCOME_TRADEOFF = ScriptedSnapshotProfile(
+    # Day 1 has nobody. Later days add about 100 participants and day 7 has 600, 200 per arm.
+    snapshot_count=7,
+    start_days_ago=6,
+    participant_start=0,
+    participant_end=_N_USERS * 3,
+    seed=404,
+    arrival_noise_sd=12.0,
+    se_noise_sd=0.08,
+    metrics=(
+        ScriptedMetricTrend(
+            metric_name="is_engaged",
+            mean_noise_sd=0.012,
+            arms=(
+                _binary_effect(0.40, baseline_rate=None, n=_N_USERS),
+                # One weird trick is then significantly more engaged and has significantly lower income than control.
+                _binary_effect(0.56, baseline_rate=0.40, n=_N_USERS),
+                # Clear need described is less engaged, but not significantly, and has significantly higher income.
+                _binary_effect(0.35, baseline_rate=0.40, n=_N_USERS),
+            ),
+        ),
+        ScriptedMetricTrend(
+            metric_name="current_income",
+            continuous=True,
+            mean_noise_sd=2.0,
+            arms=(
+                _continuous_effect(120.0, baseline_mean=None, variance=40.0**2, n=_N_USERS),
+                _continuous_effect(105.0, baseline_mean=120.0, variance=40.0**2, n=_N_USERS),
+                _continuous_effect(130.0, baseline_mean=120.0, variance=40.0**2, n=_N_USERS),
+            ),
+        ),
+    ),
 )
 
 
@@ -313,21 +423,253 @@ def build_historical_snapshot_payloads(
     return payloads
 
 
-def seed_historical_snapshots(
+def _scripted_effects_by_metric(profile: ScriptedSnapshotProfile) -> dict[str, tuple[ScriptedArmEffect, ...]]:
+    return {metric.metric_name: metric.arms for metric in profile.metrics}
+
+
+def _arms_in_design_order(experiment: tables.Experiment) -> list[tables.Arm]:
+    """Arms in design-spec order. Scripted effects line up with this list, and the first arm is the baseline."""
+
+    def position(arm: tables.Arm) -> int:
+        assert arm.position is not None, f"Arm {arm.id} has no design-spec position"
+        return arm.position
+
+    arms = sorted(experiment.arms, key=position)
+    if not arms or arms[0].position != 1:
+        raise ValueError("Scripted snapshots apply effects in design-spec order, starting with the baseline arm")
+    return arms
+
+
+def _check_script_matches_experiment(experiment: tables.Experiment, profile: ScriptedSnapshotProfile) -> None:
+    effects = _scripted_effects_by_metric(profile)
+    metric_names = set(get_metric_names(experiment))
+    if set(effects) != metric_names:
+        raise ValueError(
+            f"Scripted snapshot metrics {sorted(effects)} do not match the experiment's {sorted(metric_names)}"
+        )
+    n_arms = len(experiment.arms)
+    for metric_name, arm_effects in effects.items():
+        if len(arm_effects) != n_arms:
+            raise ValueError(
+                f"Scripted snapshot for {metric_name} has {len(arm_effects)} arms and the experiment has {n_arms}"
+            )
+
+
+def _participant_totals(profile: ScriptedSnapshotProfile, rng: np.random.Generator) -> list[int]:
+    """One total per snapshot. Noisy arrivals still start at participant_start and end at participant_end."""
+    count = profile.snapshot_count
+    if count == 1 or profile.arrival_noise_sd == 0:
+        return [
+            round(_interpolate(profile.participant_start, profile.participant_end, _get_progress(index, count)))
+            for index in range(count)
+        ]
+    steps = count - 1
+    gain = profile.participant_end - profile.participant_start
+    step = gain / steps
+    deviations = rng.normal(0, profile.arrival_noise_sd, size=steps)
+    deviations -= deviations.mean()
+    increments = np.rint(step + deviations).astype(int)
+    increments[-1] += gain - int(increments.sum())
+    if np.any(increments <= 0):
+        raise ValueError(f"Arrival noise produced a day with no new participants: {increments.tolist()}")
+    totals = [profile.participant_start]
+    for increment in increments:
+        totals.append(totals[-1] + int(increment))
+    return totals
+
+
+def _target_arm_mean(effect: ScriptedArmEffect, baseline_effect: ScriptedArmEffect, *, is_baseline: bool) -> float:
+    if is_baseline:
+        return effect.estimate
+    return baseline_effect.estimate + effect.estimate
+
+
+def _unavailable_arm_analysis(arm: tables.Arm, *, is_baseline: bool) -> ArmAnalysis:
+    """An arm with no participants yet. -1 marks the analysis unavailable, matching the analysis API."""
+    return ArmAnalysis(
+        arm_id=arm.id,
+        arm_name=arm.name,
+        arm_description=arm.description,
+        is_baseline=is_baseline,
+        num_missing_values=-1,
+        estimate=None,
+        std_error=None,
+        t_stat=None,
+        p_value=None,
+    )
+
+
+def _scripted_arm_analysis(
+    arm: tables.Arm,
+    effect: ScriptedArmEffect,
+    *,
+    is_baseline: bool,
+    estimate: float,
+    scale: float,
+    se_factor: float,
+    df: int,
+) -> ArmAnalysis:
+    std_error = effect.std_error * scale * se_factor
+    arm_analysis = _make_arm_analysis(
+        arm,
+        is_baseline=is_baseline,
+        estimate=estimate,
+        std_error=std_error,
+        num_missing_values=0,
+        df=df,
+    )
+    critical = float(stats.t.ppf(0.975, df=df))
+    arm_analysis.ci_lower = estimate - critical * std_error
+    arm_analysis.ci_upper = estimate + critical * std_error
+    return arm_analysis
+
+
+def _metric_analysis_for_snapshot(
+    arms: Sequence[tables.Arm],
+    metric_obj: DesignSpecMetricRequest,
+    arm_effects: Sequence[ScriptedArmEffect],
+    *,
+    metric_trend: ScriptedMetricTrend,
+    baseline_arm_id: str,
+    scale: float,
+    df: int,
+    profile: ScriptedSnapshotProfile,
+    rng: np.random.Generator,
+) -> MetricAnalysis:
+    """arm_effects lines up with arms, both in design-spec order. The first arm is the baseline."""
+    baseline_effect = arm_effects[0]
+    noisy_means: dict[str, float] = {}
+    se_factors: dict[str, float] = {}
+    se_sd = profile.se_noise_sd if metric_trend.continuous else 0.0
+    for arm, effect in zip(arms, arm_effects, strict=True):
+        is_baseline = arm.id == baseline_arm_id
+        mean = _target_arm_mean(effect, baseline_effect, is_baseline=is_baseline)
+        se_factor = 1.0
+        if metric_trend.mean_noise_sd > 0:
+            # Early snapshots are noisier by about the same factor as their standard errors.
+            mean += float(rng.normal(0, metric_trend.mean_noise_sd * scale))
+        if not metric_trend.continuous:
+            mean = min(1.0, max(0.0, mean))
+        if se_sd > 0:
+            se_factor = max(0.25, 1 + float(rng.normal(0, se_sd)))
+        noisy_means[arm.id] = mean
+        se_factors[arm.id] = se_factor
+    baseline_mean = noisy_means[baseline_arm_id]
+    arm_analyses = []
+    for arm, effect in zip(arms, arm_effects, strict=True):
+        is_baseline = arm.id == baseline_arm_id
+        estimate = noisy_means[arm.id] if is_baseline else noisy_means[arm.id] - baseline_mean
+        arm_analyses.append(
+            _scripted_arm_analysis(
+                arm,
+                effect,
+                is_baseline=is_baseline,
+                estimate=estimate,
+                scale=scale,
+                se_factor=se_factors[arm.id],
+                df=df,
+            )
+        )
+    set_arm_means_and_cis(arm_analyses, df=df)
+    return MetricAnalysis(
+        metric_name=metric_obj.field_name,
+        metric=DesignSpecMetricRequest.model_validate(metric_obj),
+        arm_analyses=arm_analyses,
+    )
+
+
+def build_scripted_snapshot_payloads(
+    experiment: tables.Experiment,
+    profile: ScriptedSnapshotProfile,
+    *,
+    end_at: datetime | None = None,
+) -> list[FreqExperimentAnalysisResponse]:
+    """Build snapshots whose treatment effects stay fixed and whose standard errors shrink as n grows.
+
+    Standard errors on the profile are for participant_end. An earlier snapshot with fewer participants
+    multiplies them by sqrt(participant_end / n), which is how a standard error scales with sample size.
+    A snapshot with no participants yet has no estimates.
+    """
+    validate_freq_experiment(experiment)
+    arms = _arms_in_design_order(experiment)
+    _check_script_matches_experiment(experiment, profile)
+
+    effects = _scripted_effects_by_metric(profile)
+    trends = {metric.metric_name: metric for metric in profile.metrics}
+    rng = np.random.default_rng(profile.seed)
+    totals = _participant_totals(profile, rng)
+    end_at = end_at or datetime.now(UTC)
+    start_at = end_at - timedelta(days=profile.start_days_ago)
+    baseline_arm_id = arms[0].id
+    n_arms = len(arms)
+    payloads: list[FreqExperimentAnalysisResponse] = []
+
+    for snapshot_index, num_participants in enumerate(totals):
+        if num_participants < 0:
+            raise ValueError(f"Scripted snapshot has a negative sample size: {num_participants}")
+        metric_objs = list(ExperimentStorageConverter(experiment).get_design_spec_metrics())
+        if num_participants == 0:
+            metric_analyses = [
+                MetricAnalysis(
+                    metric_name=metric_obj.field_name,
+                    metric=DesignSpecMetricRequest.model_validate(metric_obj),
+                    arm_analyses=[
+                        _unavailable_arm_analysis(arm, is_baseline=arm.id == baseline_arm_id) for arm in arms
+                    ],
+                )
+                for metric_obj in metric_objs
+            ]
+        else:
+            if num_participants <= n_arms:
+                raise ValueError(
+                    f"Scripted snapshot needs more participants than arms, got {num_participants} participants "
+                    f"and {n_arms} arms"
+                )
+            # Residual degrees of freedom for an arm-indicator regression, matching the frequentist analysis.
+            df = num_participants - n_arms
+            scale = math.sqrt(profile.participant_end / num_participants)
+            metric_analyses = [
+                _metric_analysis_for_snapshot(
+                    arms,
+                    metric_obj,
+                    effects[metric_obj.field_name],
+                    metric_trend=trends[metric_obj.field_name],
+                    baseline_arm_id=baseline_arm_id,
+                    scale=scale,
+                    df=df,
+                    profile=profile,
+                    rng=rng,
+                )
+                for metric_obj in metric_objs
+            ]
+        payloads.append(
+            FreqExperimentAnalysisResponse(
+                experiment_id=experiment.id,
+                metric_analyses=metric_analyses,
+                num_participants=num_participants,
+                num_missing_participants=0,
+                created_at=start_at + timedelta(days=snapshot_index),
+            )
+        )
+
+    return payloads
+
+
+def seed_snapshots(
     session: Session,
     experiment: tables.Experiment,
-    profile: HistoricalSnapshotProfile,
+    payloads: list[FreqExperimentAnalysisResponse],
 ) -> int:
-    """Insert fake historical snapshots for one experiment if none exist yet."""
+    """Insert fake analyses snapshots for one experiment if none exist yet.
+
+    The caller builds the payloads (see build_*_snapshot_payloads).
+    """
     existing_snapshot_id = session.scalar(
         select(tables.Snapshot.id).where(tables.Snapshot.experiment_id == experiment.id).limit(1)
     )
     if existing_snapshot_id is not None:
         return 0
 
-    # Refresh relationships here because bootstrap has only loaded the Experiment row, not its arms.
-    session.refresh(experiment, ["arms"])
-    payloads = build_historical_snapshot_payloads(experiment, profile)
     snapshots = [
         tables.Snapshot(
             experiment_id=experiment.id,

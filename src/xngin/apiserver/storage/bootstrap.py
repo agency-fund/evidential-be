@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from loguru import logger
-from sqlalchemy import make_url, update
+from sqlalchemy import insert, make_url, update
 from sqlalchemy.orm import Session
 
 from xngin.apiserver.routers.admin import admin_common
@@ -30,9 +30,12 @@ from xngin.apiserver.routers.experiments import experiments_common
 from xngin.apiserver.settings import BqDsn, Dsn, Dwh, GcpServiceAccountInfo, RemoteDatabaseConfig
 from xngin.apiserver.sqla import tables
 from xngin.apiserver.storage.bootstrap_snapshots import (
+    ENGAGEMENT_INCOME_TRADEOFF,
     LATE_BREAKOUT,
     STEADY_GAIN,
-    seed_historical_snapshots,
+    build_historical_snapshot_payloads,
+    build_scripted_snapshot_payloads,
+    seed_snapshots,
 )
 from xngin.apiserver.testing import stress_dwh_def
 from xngin.apiserver.testing.stress_dwh_def import ExperimentFields
@@ -46,11 +49,12 @@ BQSTRESS_DATASOURCE_NAME = "bqstress"
 RSSTRESS_DATASOURCE_NAME = "rsstress"
 
 
-def _create_and_commit_experiment(
+def _create_and_commit_experiment_with_arms(
     session: Session,
     datasource: tables.Datasource,
     create_experiment_request: CreateExperimentRequest,
-):
+) -> tables.Experiment:
+    """Creates a committed experiment and loads its arms."""
     result = experiments_common.create_experiment_impl(
         create_experiment_request,
         datasource,
@@ -61,7 +65,17 @@ def _create_and_commit_experiment(
     )
     experiment = session.get_one(tables.Experiment, result.experiment_id)
     experiments_common.commit_experiment_impl(session, experiment)
+    session.refresh(experiment, ["arms"])
     return experiment
+
+
+def _seed_arm_populations(session: Session, experiment: tables.Experiment, *, per_arm: int) -> None:
+    """Sets each arm's participant counter so the arms table matches the latest fake snapshot."""
+    session.refresh(experiment, ["arms"])
+    session.execute(
+        insert(tables.ArmStats),
+        [{"arm_id": arm.id, "population": per_arm} for arm in experiment.arms],
+    )
 
 
 def _create_draws(
@@ -116,7 +130,7 @@ def _maybe_create_developer_samples(session: Session, organization: tables.Organ
     session.flush()
 
     now = dt.datetime.now(dt.UTC)
-    preassigned = _create_and_commit_experiment(
+    preassigned = _create_and_commit_experiment_with_arms(
         session,
         datasource,
         CreateExperimentRequest(
@@ -138,9 +152,9 @@ def _maybe_create_developer_samples(session: Session, organization: tables.Organ
             ),
         ),
     )
-    seed_historical_snapshots(session, preassigned, STEADY_GAIN)
+    seed_snapshots(session, preassigned, build_historical_snapshot_payloads(preassigned, STEADY_GAIN))
 
-    preassigned_2 = _create_and_commit_experiment(
+    preassigned_2 = _create_and_commit_experiment_with_arms(
         session,
         datasource,
         CreateExperimentRequest(
@@ -162,9 +176,9 @@ def _maybe_create_developer_samples(session: Session, organization: tables.Organ
             ),
         ),
     )
-    seed_historical_snapshots(session, preassigned_2, LATE_BREAKOUT)
+    seed_snapshots(session, preassigned_2, build_historical_snapshot_payloads(preassigned_2, LATE_BREAKOUT))
 
-    _create_and_commit_experiment(
+    _create_and_commit_experiment_with_arms(
         session,
         datasource,
         CreateExperimentRequest(
@@ -186,7 +200,7 @@ def _maybe_create_developer_samples(session: Session, organization: tables.Organ
         ),
     )
 
-    mab = _create_and_commit_experiment(
+    mab = _create_and_commit_experiment_with_arms(
         session,
         datasource,
         CreateExperimentRequest(
@@ -216,7 +230,7 @@ def _maybe_create_developer_samples(session: Session, organization: tables.Organ
     )
     _create_draws(session, mab, ["fresh-1", "fresh-2"])
 
-    _create_and_commit_experiment(
+    _create_and_commit_experiment_with_arms(
         session,
         datasource,
         CreateExperimentRequest(
@@ -245,7 +259,7 @@ def _maybe_create_developer_samples(session: Session, organization: tables.Organ
         ),
     )
 
-    _create_and_commit_experiment(
+    _create_and_commit_experiment_with_arms(
         session,
         alt_datasource,
         CreateExperimentRequest(
@@ -268,7 +282,39 @@ def _maybe_create_developer_samples(session: Session, organization: tables.Organ
         ),
     )
 
-    mab_dwh = _create_and_commit_experiment(
+    exp_clickbait = _create_and_commit_experiment_with_arms(
+        session,
+        datasource,
+        CreateExperimentRequest(
+            design_spec=OnlineFrequentistExperimentSpec(
+                experiment_name="3A2M - engagement vs income",
+                description=(
+                    "Curiosity-provoking message may raise engagement without improving income. "
+                    "Naming a clear need can raise income without hurting engagement."
+                ),
+                table_name=TESTING_DWH_TABLE_NAME,
+                primary_key="id",
+                start_date=now - dt.timedelta(days=6),
+                end_date=now + dt.timedelta(days=7),
+                arms=[
+                    Arm(arm_name="Control", arm_description="Business as usual"),
+                    Arm(arm_name="One weird trick", arm_description="A novel hook"),
+                    Arm(arm_name="Clear need described", arm_description="Names the need"),
+                ],
+                filters=[],
+                strata=[],
+                metrics=[
+                    DesignSpecMetricRequest(field_name="is_engaged", metric_pct_change=0.10),
+                    DesignSpecMetricRequest(field_name="current_income", metric_pct_change=0.10),
+                ],
+            ),
+        ),
+    )
+    exp_clickbait.decision = "Lead with a clear need."
+    seed_snapshots(session, exp_clickbait, build_scripted_snapshot_payloads(exp_clickbait, ENGAGEMENT_INCOME_TRADEOFF))
+    _seed_arm_populations(session, exp_clickbait, per_arm=200)
+
+    mab_dwh = _create_and_commit_experiment_with_arms(
         session,
         alt_datasource,
         CreateExperimentRequest(
@@ -323,7 +369,7 @@ def _create_stress_samples(
     )
     session.flush()
     now = dt.datetime.now(dt.UTC)
-    _create_and_commit_experiment(
+    _create_and_commit_experiment_with_arms(
         session,
         datasource,
         CreateExperimentRequest(
