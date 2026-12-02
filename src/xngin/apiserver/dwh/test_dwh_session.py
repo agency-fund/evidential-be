@@ -14,6 +14,7 @@ from xngin.apiserver.exceptions_common import (
     DwhPermissionDeniedError,
     DwhTimeoutError,
 )
+from xngin.apiserver.routers.common_api_types import Filter, Relation
 from xngin.apiserver.settings import Dsn
 from xngin.apiserver.testing.testing_dwh_def import TESTING_DWH_TABLE_NAME
 
@@ -167,6 +168,38 @@ def test_a_table_is_reflected_once_per_block(dwh_config, mocker):
     with DwhSession.open(dwh_config) as dwh:
         assert dwh.inspect_table(TESTING_DWH_TABLE_NAME) is not first
     assert reflect.call_count == 2
+
+
+def test_the_same_seed_samples_the_same_clusters(dwh_config):
+    def sample(random_state: int) -> list[int]:
+        with DwhSession.open(dwh_config) as dwh:
+            result = dwh.get_clusters_of_participants(
+                TESTING_DWH_TABLE_NAME,
+                select_columns={"id"},
+                filters=[],
+                desired_n_clusters=5,
+                cluster_key="id",
+                random_state=random_state,
+            )
+        return sorted(row.id for row in result.participants)
+
+    first = sample(42)
+    assert len(first) == 5
+    assert sample(42) == first
+    assert sample(7) != first
+
+
+def test_sampling_clusters_when_none_are_eligible_returns_no_participants(dwh_config):
+    with DwhSession.open(dwh_config) as dwh:
+        result = dwh.get_clusters_of_participants(
+            TESTING_DWH_TABLE_NAME,
+            select_columns={"id"},
+            filters=[Filter(field_name="id", relation=Relation.INCLUDES, value=[-1])],
+            desired_n_clusters=5,
+            cluster_key="id",
+            random_state=42,
+        )
+    assert result.participants == []
 
 
 def test_inspecting_a_missing_table_names_only_that_table(dwh_config, mocker):
