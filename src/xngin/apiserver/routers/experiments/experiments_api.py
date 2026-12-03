@@ -178,7 +178,8 @@ def get_experiment_assignments(
     - `arm_id`
     - `arm_name`
     - `created_at`: the time the assignment was created, as a UTC ISO 8601 timestamp
-    - one column for each strata field defined on the experiment
+    - one column for each stratum defined on the experiment, named after its field. A field named like one of the
+      columns above, such as `participant_id`, is prefixed with `strata.`: `strata.participant_id`.
     """,
     response_class=CsvStreamingResponse,
 )
