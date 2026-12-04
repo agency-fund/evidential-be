@@ -167,7 +167,6 @@ class TaskQueue:
         """Handle a task."""
         if task.retry_count > self.max_retries:
             # Reclaimed from a process that died during the task's last allowed attempt, so it is not run again.
-            logger.warning(f"Task {task.id} was orphaned while running with no retries left, marked as dead")
             self._mark_task_dead(conn, task, "Orphaned while running, with no retries left.")
             return
 
@@ -216,6 +215,7 @@ class TaskQueue:
             )
             owned = self._commit_if_owned(conn, cur, task)
         if owned:
+            logger.warning(f"Task {task.id} marked as dead: {message}")
             self._count_outcome(task, "failed")
 
     def _mark_task_failed(self, conn: psycopg.Connection, task: Task, err: str) -> None:
