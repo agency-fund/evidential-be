@@ -277,3 +277,49 @@ def test_task_queue_sets_up_notifications_once_per_connection(
         wait_for_task_status(insert_task(xngin_session, task_type="test.success").id, "success")
 
     assert len(setups) == 1
+
+
+@pytest.mark.parametrize(
+    ("reclaimer_outcome", "expected_status", "expected_retry_count"),
+    [("success", "success", 10), ("failure", "dead", 11)],
+)
+@pytest.mark.parametrize("late_outcome", ["success", "failure"])
+def test_task_queue_drops_outcome_of_attempt_reclaimed_by_another_worker(
+    xngin_session: Session,
+    tq_dsn: str,
+    reclaimer_outcome: str,
+    expected_status: str,
+    expected_retry_count: int,
+    late_outcome: str,
+):
+    """A reclaimed attempt that finishes late must not overwrite the reclaiming attempt's outcome."""
+    task_queue = TaskQueue(dsn=tq_dsn, max_retries=10, poll_interval_secs=1, clock=SystemClock(), stale_running_secs=60)
+    task = insert_task(xngin_session, task_type="test.reclaim")
+    xngin_session.execute(update(tables.Task).where(tables.Task.id == task.id).values(retry_count=9))
+    xngin_session.commit()
+
+    def record(attempt: Task, outcome: str) -> None:
+        if outcome == "success":
+            task_queue._mark_task_completed(conn, attempt)
+        else:
+            task_queue._mark_task_failed(conn, attempt, f"{outcome} for retry_count={attempt.retry_count}")
+
+    with psycopg.connect(tq_dsn) as conn:
+        slow_attempt = task_queue._fetch_task(conn)
+        assert slow_attempt is not None
+        # The slow attempt goes stale and another worker reclaims the task, then finishes first.
+        xngin_session.execute(
+            update(tables.Task).where(tables.Task.id == task.id).values(updated_at=func.now() - timedelta(hours=1))
+        )
+        xngin_session.commit()
+        reclaiming_attempt = task_queue._fetch_task(conn)
+        assert reclaiming_attempt is not None
+        assert reclaiming_attempt.retry_count == 10
+        record(reclaiming_attempt, reclaimer_outcome)
+
+        record(slow_attempt, late_outcome)
+
+    xngin_session.expire_all()
+    row = xngin_session.get_one(tables.Task, task.id)
+    assert row.status == expected_status
+    assert row.retry_count == expected_retry_count
