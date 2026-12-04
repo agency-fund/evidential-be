@@ -846,6 +846,8 @@ def get_or_create_assignment_for_participant(
 ) -> GetParticipantAssignmentResponse:
     """Get or create the arm assignment for a specific participant in a non-CMAB experiment.
 
+    Concurrent calls for the same participant return the same assignment.
+
     If properties are provided for a FREQ_ONLINE experiment, they are used to filter the participant
     to determine eligibility.  Assignment is None if it does not pass the filters.
 
@@ -909,12 +911,19 @@ def create_assignment_for_participant(
     sorted_context_vals: list[float] | None = None,
     random_state: int | None = None,
 ) -> Assignment | None:
-    """Helper to persist a new assignment for a participant. Returned value excludes strata.
+    """Creates an assignment for a participant, or returns their existing one. Returned value excludes strata.
+
+    Assignments are immutable. If the participant already has one, including one that a concurrent request created
+    after the caller checked, that assignment is returned and ArmStats is not incremented.
 
     sorted_context_vals are assumed to be sorted by the experiment's corresponding context ids in ascending order.
 
-    If the experiment's end date has passed, records that it stopped assigning, with reason END_DATE. Extending the
-    end date clears that stop; see admin_api.update_experiment.
+    Returns None when the experiment is not accepting new assignments: assignments are stopped, the experiment is
+    preassigned, or its end date has passed. If the end date has passed, records that it stopped assigning, with reason
+    END_DATE. Extending the end date clears that stop; see admin_api.update_experiment.
+
+    Raises ExperimentsAssignmentError if the experiment is not committed, has no arms, or the CMAB context values are
+    missing or the wrong length.
     """
     if experiment.stopped_assignments_at is not None:
         # Experiment is stopped, so no new assignments can be made.
