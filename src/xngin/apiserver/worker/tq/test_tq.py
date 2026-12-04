@@ -279,18 +279,30 @@ def test_task_queue_sets_up_notifications_once_per_connection(
     assert len(setups) == 1
 
 
+def _make_running_task_stale(xngin_session: Session, task_id: str) -> None:
+    """Backdates a running task past the stale window, as if its attempt were still running long after it started."""
+    xngin_session.execute(
+        update(tables.Task).where(tables.Task.id == task_id).values(updated_at=func.now() - timedelta(hours=1))
+    )
+    xngin_session.commit()
+
+
 @pytest.mark.parametrize(
-    ("reclaimer_outcome", "expected_status", "expected_retry_count"),
-    [("success", "success", 10), ("failure", "dead", 11)],
+    ("reclaimer_outcome", "late_outcome", "expected_status", "expected_retry_count", "expected_message"),
+    [
+        ("success", "failure", "success", 10, None),
+        ("failure", "success", "dead", 11, "failed at retry_count=10"),
+        ("failure", "failure", "dead", 11, "failed at retry_count=10"),
+    ],
 )
-@pytest.mark.parametrize("late_outcome", ["success", "failure"])
 def test_task_queue_drops_outcome_of_attempt_reclaimed_by_another_worker(
     xngin_session: Session,
     tq_dsn: str,
     reclaimer_outcome: str,
+    late_outcome: str,
     expected_status: str,
     expected_retry_count: int,
-    late_outcome: str,
+    expected_message: str | None,
 ):
     """A reclaimed attempt that finishes late must not overwrite the reclaiming attempt's outcome."""
     task_queue = TaskQueue(dsn=tq_dsn, max_retries=10, poll_interval_secs=1, clock=SystemClock(), stale_running_secs=60)
@@ -302,16 +314,13 @@ def test_task_queue_drops_outcome_of_attempt_reclaimed_by_another_worker(
         if outcome == "success":
             task_queue._mark_task_completed(conn, attempt)
         else:
-            task_queue._mark_task_failed(conn, attempt, f"{outcome} for retry_count={attempt.retry_count}")
+            task_queue._mark_task_failed(conn, attempt, f"failed at retry_count={attempt.retry_count}")
 
     with psycopg.connect(tq_dsn) as conn:
         slow_attempt = task_queue._fetch_task(conn)
         assert slow_attempt is not None
         # The slow attempt goes stale and another worker reclaims the task, then finishes first.
-        xngin_session.execute(
-            update(tables.Task).where(tables.Task.id == task.id).values(updated_at=func.now() - timedelta(hours=1))
-        )
-        xngin_session.commit()
+        _make_running_task_stale(xngin_session, task.id)
         reclaiming_attempt = task_queue._fetch_task(conn)
         assert reclaiming_attempt is not None
         assert reclaiming_attempt.retry_count == 10
@@ -323,3 +332,65 @@ def test_task_queue_drops_outcome_of_attempt_reclaimed_by_another_worker(
     row = xngin_session.get_one(tables.Task, task.id)
     assert row.status == expected_status
     assert row.retry_count == expected_retry_count
+    assert row.message == expected_message
+
+
+def test_task_queue_drops_late_outcome_after_task_was_retried_and_fetched_again(xngin_session: Session, tq_dsn: str):
+    """A late attempt's outcome is dropped even after another worker's retry returned the task to pending and a third
+    worker fetched it again."""
+    task_queue = TaskQueue(dsn=tq_dsn, max_retries=10, poll_interval_secs=1, clock=SystemClock(), stale_running_secs=60)
+    task = insert_task(xngin_session, task_type="test.reclaim")
+
+    with psycopg.connect(tq_dsn) as conn:
+        slow_attempt = task_queue._fetch_task(conn)
+        assert slow_attempt is not None
+        _make_running_task_stale(xngin_session, task.id)
+        reclaiming_attempt = task_queue._fetch_task(conn)
+        assert reclaiming_attempt is not None
+        task_queue._mark_task_failed(conn, reclaiming_attempt, "reclaiming attempt failed")
+        xngin_session.execute(
+            update(tables.Task).where(tables.Task.id == task.id).values(embargo_until=func.now() - timedelta(minutes=1))
+        )
+        xngin_session.commit()
+        current_attempt = task_queue._fetch_task(conn)
+        assert current_attempt is not None
+        assert current_attempt.retry_count == 2
+
+        task_queue._mark_task_completed(conn, slow_attempt)
+
+        xngin_session.expire_all()
+        row = xngin_session.get_one(tables.Task, task.id)
+        assert (row.status, row.retry_count) == ("running", 2)
+
+        task_queue._mark_task_failed(conn, current_attempt, "current attempt failed")
+
+    xngin_session.expire_all()
+    row = xngin_session.get_one(tables.Task, task.id)
+    assert (row.status, row.retry_count, row.message) == ("pending", 3, "current attempt failed")
+
+
+def test_task_queue_drops_late_dead_marking_of_orphaned_attempt(xngin_session: Session, tq_dsn: str):
+    """An attempt that reclaims a task with no retries left marks it dead only if no other worker reclaimed it since."""
+    task_queue = TaskQueue(dsn=tq_dsn, max_retries=1, poll_interval_secs=1, clock=SystemClock(), stale_running_secs=60)
+    task = insert_task(xngin_session, task_type="test.reclaim")
+    xngin_session.execute(
+        update(tables.Task)
+        .where(tables.Task.id == task.id)
+        .values(status="running", retry_count=1, updated_at=func.now() - timedelta(hours=1))
+    )
+    xngin_session.commit()
+
+    with psycopg.connect(tq_dsn) as conn:
+        slow_attempt = task_queue._fetch_task(conn)
+        assert slow_attempt is not None
+        assert slow_attempt.retry_count == 2
+        _make_running_task_stale(xngin_session, task.id)
+        reclaiming_attempt = task_queue._fetch_task(conn)
+        assert reclaiming_attempt is not None
+        task_queue._mark_task_dead(conn, reclaiming_attempt, "marked dead by reclaiming attempt")
+
+        task_queue._mark_task_dead(conn, slow_attempt, "marked dead by slow attempt")
+
+    xngin_session.expire_all()
+    row = xngin_session.get_one(tables.Task, task.id)
+    assert (row.status, row.retry_count, row.message) == ("dead", 3, "marked dead by reclaiming attempt")
