@@ -10,7 +10,7 @@ import pandas as pd
 from fastapi import HTTPException, status
 from pandas import DataFrame
 from psycopg import sql
-from sqlalchemy import Integer, Select, Table, func, insert, select, update
+from sqlalchemy import Integer, Select, Table, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -945,9 +945,10 @@ def create_assignment_for_participant(
         return None
 
     try:
-        # Create and save the new assignment. The insert() API allows us to read the
+        # Create and save the new assignment. The pg_insert() API allows us to read the
         # database-generated created_at value without needing to refresh the object in the
-        # SQLAlchemy cache.
+        # SQLAlchemy cache. Idempotency is implemented using ON CONFLICT DO NOTHING, making the insert return None when
+        # the participant already has an assignment, and we return the existing assignment instead.
         experiment_type = ExperimentsType(experiment.experiment_type)
         match experiment_type:
             case ExperimentsType.FREQ_PREASSIGNED:
@@ -959,12 +960,15 @@ def create_assignment_for_participant(
                 chosen_arm = choose_online_arm(experiment=experiment, random_state=random_state)
                 result = (
                     xngin_session.execute(
-                        insert(tables.ArmAssignment)
+                        pg_insert(tables.ArmAssignment)
                         .values(
                             experiment_id=experiment.id,
                             participant_id=participant_id,
                             arm_id=chosen_arm.id,
                             strata=[],
+                        )
+                        .on_conflict_do_nothing(
+                            index_elements=[tables.ArmAssignment.experiment_id, tables.ArmAssignment.participant_id]
                         )
                         .returning(tables.ArmAssignment.created_at)
                     )
@@ -987,13 +991,14 @@ def create_assignment_for_participant(
                 )
                 result = (
                     xngin_session.execute(
-                        insert(tables.Draw)
+                        pg_insert(tables.Draw)
                         .values(
                             experiment_id=experiment.id,
                             participant_id=participant_id,
                             arm_id=chosen_arm.id,
                             context_vals=sorted_context_vals,
                         )
+                        .on_conflict_do_nothing(index_elements=[tables.Draw.experiment_id, tables.Draw.participant_id])
                         .returning(tables.Draw.created_at)
                     )
                 ).fetchone()
@@ -1001,7 +1006,14 @@ def create_assignment_for_participant(
                 raise ExperimentsAssignmentError(f"Invalid experiment type: {experiment_type}")
 
         if result is None:
-            raise ExperimentsAssignmentError(f"Failed to create assignment for participant '{participant_id}'")
+            # The participant already has an assignment, usually because a concurrent request created it after the
+            # caller checked. Assignments are immutable, so return the existing one.
+            return get_existing_assignment_for_participant(
+                xngin_session=xngin_session,
+                experiment_id=experiment.id,
+                participant_id=participant_id,
+                experiment_type=experiment_type,
+            )
         created_at = result[0]
         stmt = (
             pg_insert(tables.ArmStats)
@@ -1015,7 +1027,7 @@ def create_assignment_for_participant(
         xngin_session.commit()
     except IntegrityError as e:
         xngin_session.rollback()
-        raise ExperimentsAssignmentError(f"Failed to assign participant '{participant_id}': {e}") from e
+        raise ExperimentsAssignmentError(f"Failed to assign participant '{participant_id}'") from e
 
     return Assignment(
         participant_id=participant_id,
