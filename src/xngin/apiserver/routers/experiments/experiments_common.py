@@ -10,7 +10,7 @@ import pandas as pd
 from fastapi import HTTPException, status
 from pandas import DataFrame
 from psycopg import sql
-from sqlalchemy import Integer, Select, Table, func, insert, select, update
+from sqlalchemy import Integer, Select, Table, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -846,6 +846,8 @@ def get_or_create_assignment_for_participant(
 ) -> GetParticipantAssignmentResponse:
     """Get or create the arm assignment for a specific participant in a non-CMAB experiment.
 
+    Concurrent calls for the same participant return the same assignment.
+
     If properties are provided for a FREQ_ONLINE experiment, they are used to filter the participant
     to determine eligibility.  Assignment is None if it does not pass the filters.
 
@@ -909,12 +911,19 @@ def create_assignment_for_participant(
     sorted_context_vals: list[float] | None = None,
     random_state: int | None = None,
 ) -> Assignment | None:
-    """Helper to persist a new assignment for a participant. Returned value excludes strata.
+    """Creates an assignment for a participant, or returns their existing one. Returned value excludes strata.
+
+    Assignments are immutable. If the participant already has one, including one that a concurrent request created
+    after the caller checked, that assignment is returned and ArmStats is not incremented.
 
     sorted_context_vals are assumed to be sorted by the experiment's corresponding context ids in ascending order.
 
-    If the experiment's end date has passed, records that it stopped assigning, with reason END_DATE. Extending the
-    end date clears that stop; see admin_api.update_experiment.
+    Returns None when the experiment is not accepting new assignments: assignments are stopped, the experiment is
+    preassigned, or its end date has passed. If the end date has passed, records that it stopped assigning, with reason
+    END_DATE. Extending the end date clears that stop; see admin_api.update_experiment.
+
+    Raises ExperimentsAssignmentError if the experiment is not committed, has no arms, or the CMAB context values are
+    missing or the wrong length.
     """
     if experiment.stopped_assignments_at is not None:
         # Experiment is stopped, so no new assignments can be made.
@@ -945,9 +954,10 @@ def create_assignment_for_participant(
         return None
 
     try:
-        # Create and save the new assignment. The insert() API allows us to read the
+        # Create and save the new assignment. The pg_insert() API allows us to read the
         # database-generated created_at value without needing to refresh the object in the
-        # SQLAlchemy cache.
+        # SQLAlchemy cache. Idempotency is implemented using ON CONFLICT DO NOTHING, making the insert return None when
+        # the participant already has an assignment, and we return the existing assignment instead.
         experiment_type = ExperimentsType(experiment.experiment_type)
         match experiment_type:
             case ExperimentsType.FREQ_PREASSIGNED:
@@ -959,12 +969,15 @@ def create_assignment_for_participant(
                 chosen_arm = choose_online_arm(experiment=experiment, random_state=random_state)
                 result = (
                     xngin_session.execute(
-                        insert(tables.ArmAssignment)
+                        pg_insert(tables.ArmAssignment)
                         .values(
                             experiment_id=experiment.id,
                             participant_id=participant_id,
                             arm_id=chosen_arm.id,
                             strata=[],
+                        )
+                        .on_conflict_do_nothing(
+                            index_elements=[tables.ArmAssignment.experiment_id, tables.ArmAssignment.participant_id]
                         )
                         .returning(tables.ArmAssignment.created_at)
                     )
@@ -987,13 +1000,14 @@ def create_assignment_for_participant(
                 )
                 result = (
                     xngin_session.execute(
-                        insert(tables.Draw)
+                        pg_insert(tables.Draw)
                         .values(
                             experiment_id=experiment.id,
                             participant_id=participant_id,
                             arm_id=chosen_arm.id,
                             context_vals=sorted_context_vals,
                         )
+                        .on_conflict_do_nothing(index_elements=[tables.Draw.experiment_id, tables.Draw.participant_id])
                         .returning(tables.Draw.created_at)
                     )
                 ).fetchone()
@@ -1001,7 +1015,14 @@ def create_assignment_for_participant(
                 raise ExperimentsAssignmentError(f"Invalid experiment type: {experiment_type}")
 
         if result is None:
-            raise ExperimentsAssignmentError(f"Failed to create assignment for participant '{participant_id}'")
+            # The participant already has an assignment, usually because a concurrent request created it after the
+            # caller checked. Assignments are immutable, so return the existing one.
+            return get_existing_assignment_for_participant(
+                xngin_session=xngin_session,
+                experiment_id=experiment.id,
+                participant_id=participant_id,
+                experiment_type=experiment_type,
+            )
         created_at = result[0]
         stmt = (
             pg_insert(tables.ArmStats)
@@ -1015,7 +1036,7 @@ def create_assignment_for_participant(
         xngin_session.commit()
     except IntegrityError as e:
         xngin_session.rollback()
-        raise ExperimentsAssignmentError(f"Failed to assign participant '{participant_id}': {e}") from e
+        raise ExperimentsAssignmentError(f"Failed to assign participant '{participant_id}'") from e
 
     return Assignment(
         participant_id=participant_id,
