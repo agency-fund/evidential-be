@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Self
 
+import numpy as np
 import sqlalchemy
 from google.cloud import bigquery
 from google.cloud.bigquery import dbapi as bigquery_dbapi
@@ -425,8 +426,7 @@ class DwhSession:
         """Inspects ``table_name``, runs the query built by ``compose_query``, and wraps the resulting rows.
 
         ``compose_query`` receives the inspected table and the SQLAlchemy-translated ``filters`` and returns
-        the query to execute. Both individual-level and cluster-level sampling paths provide their
-        custom composer while sharing remaining logic.
+        the query to execute.
         """
         sa_table = self._inspect_table_blocking(table_name, use_sa_autoload=use_sa_autoload)
         sqla_filters = query_constructors.create_query_filters(sa_table, filters)
@@ -455,20 +455,29 @@ class DwhSession:
         filters: list[Filter],
         desired_n_clusters: int,
         cluster_key: str,
+        random_state: int | None,
         use_sa_autoload: bool | None = None,
     ) -> GetParticipantsResult:
-        return self._get_result_blocking(
-            table_name,
-            filters,
-            lambda sa_table, sqla_filters: query_constructors.compose_cluster_query(
-                sa_table,
-                select_columns | {cluster_key},
-                sqla_filters,
-                desired_n_clusters,
-                cluster_key,
-            ),
-            use_sa_autoload,
+        sa_table = self._inspect_table_blocking(table_name, use_sa_autoload=use_sa_autoload)
+        sqla_filters = query_constructors.create_query_filters(sa_table, filters)
+
+        # Sample the clusters in Python rather than with ORDER BY RANDOM() in SQL: a warehouse may evaluate a
+        # subquery containing a random function more than once (BigQuery calls these "volatile" subqueries), which
+        # would mix different samples. Sorting first makes the sample depend only on random_state, not on the order
+        # in which the warehouse returns rows.
+        eligible_query = query_constructors.compose_eligible_clusters_query(sa_table, sqla_filters, cluster_key)
+        eligible_ids = sorted(row.cluster_key for row in self._session.execute(eligible_query))
+        if not eligible_ids:
+            return GetParticipantsResult(sa_table=sa_table, participants=[])
+        rng = np.random.default_rng(random_state)
+        sampled_indexes = rng.choice(len(eligible_ids), size=min(desired_n_clusters, len(eligible_ids)), replace=False)
+        sampled_ids = [eligible_ids[i] for i in sampled_indexes]
+
+        members_query = query_constructors.compose_cluster_members_query(
+            sa_table, select_columns | {cluster_key}, sqla_filters, cluster_key, sampled_ids
         )
+        participants = self._session.execute(members_query).all()
+        return GetParticipantsResult(sa_table=sa_table, participants=list(participants))
 
     def get_participants(
         self,
@@ -511,12 +520,14 @@ class DwhSession:
         filters: list[Filter],
         desired_n_clusters: int,
         cluster_key: str,
+        random_state: int | None = None,
         use_sa_autoload: bool | None = None,
     ) -> GetParticipantsResult:
         """Get participants from a random sample of clusters.
 
         The random sample is taken over distinct values of ``cluster_key`` after applying ``filters``.
-        Returned participants are the filtered rows belonging to the sampled clusters.
+        Returned participants are the filtered rows belonging to the sampled clusters. The same ``random_state``
+        and eligible clusters always yield the same sample.
 
         Caveats documented on inspect_table() apply to the returned Table.
 
@@ -526,6 +537,7 @@ class DwhSession:
             filters: Filter conditions to apply before sampling clusters and fetching participants
             desired_n_clusters: Number of clusters to sample
             cluster_key: Column containing cluster identifiers
+            random_state: Seed for choosing the clusters. If None, the choice is not reproducible.
             use_sa_autoload: Whether to use SQLAlchemy reflection. If None, uses config default.
 
         Returns:
@@ -539,6 +551,7 @@ class DwhSession:
             filters,
             desired_n_clusters,
             cluster_key,
+            random_state,
             use_sa_autoload,
         )
 
