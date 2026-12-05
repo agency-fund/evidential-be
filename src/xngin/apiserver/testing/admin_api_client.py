@@ -46,12 +46,14 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     CreateDatasourceRequest,
     CreateDatasourceResponse,
     CreateDomainSettingsRequest,
+    CreateFeedbackRequest,
     CreateOrganizationRequest,
     CreateOrganizationResponse,
     CreateUserRequest,
     CreateUserResponse,
     DeleteExperimentDataRequest,
     DomainSettingsSummary,
+    FeedbackSummary,
     GetDatasourceResponse,
     GetExperimentForUiResponse,
     GetOrganizationResponse,
@@ -63,6 +65,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     ListApiKeysResponse,
     ListDatasourcesResponse,
     ListDomainSettingsResponse,
+    ListFeedbackResponse,
     ListOrganizationEventsResponse,
     ListOrganizationsResponse,
     ListSnapshotsResponse,
@@ -73,6 +76,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     UpdateDatasourceRequest,
     UpdateDomainSettingsRequest,
     UpdateExperimentRequest,
+    UpdateFeedbackRequest,
     UpdateOrganizationRequest,
     UpdateOrganizationWebhookRequest,
     UpdateServerSettingsRequest,
@@ -88,7 +92,10 @@ from xngin.apiserver.routers.common_api_types import (
     PowerRequest,
     PowerResponse,
 )
-from xngin.apiserver.routers.common_enums import SnapshotStatus
+from xngin.apiserver.routers.common_enums import (
+    FeedbackTag,
+    SnapshotStatus,
+)
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -2221,6 +2228,404 @@ class AdminAPIClient:
                 path_params={
                     "event_id": event_id,
                     "organization_id": organization_id,
+                },
+                raise_if_not_default_status=raise_if_not_default_status,
+                client_exts=client_exts,
+            ),
+        )
+
+    @overload
+    def create_feedback(
+        self,
+        *,
+        body: CreateFeedbackRequest,
+        organization_id: str,
+        raise_if_not_default_status: Literal[True] = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> AdminAPIClientResult[Literal[HTTPStatus.OK], FeedbackSummary]: ...
+    @overload
+    def create_feedback(
+        self,
+        *,
+        body: CreateFeedbackRequest,
+        organization_id: str,
+        raise_if_not_default_status: Literal[False],
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.OK], FeedbackSummary]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ): ...
+    def create_feedback(
+        self,
+        *,
+        body: CreateFeedbackRequest,
+        organization_id: str,
+        raise_if_not_default_status: bool = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.OK], FeedbackSummary]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ):
+        return cast(
+            (
+                AdminAPIClientResult[Literal[HTTPStatus.OK], FeedbackSummary]
+                | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+            ),
+            self._route_handler(
+                path="/v1/m/organizations/{organization_id}/feedback",
+                method=HTTPMethod.POST,
+                default_status=HTTPStatus.OK,
+                models={
+                    HTTPStatus.OK: FeedbackSummary,
+                    HTTPStatus.BAD_REQUEST: HTTPExceptionError,
+                    HTTPStatus.UNAUTHORIZED: HTTPExceptionError,
+                    HTTPStatus.FORBIDDEN: HTTPExceptionError,
+                    HTTPStatus.NOT_FOUND: HTTPExceptionError,
+                    HTTPStatus.UNPROCESSABLE_CONTENT: AdminAPIClientHTTPValidationError,
+                },
+                path_params={
+                    "organization_id": organization_id,
+                },
+                body_params={
+                    "body": body,
+                },
+                raise_if_not_default_status=raise_if_not_default_status,
+                client_exts=client_exts,
+            ),
+        )
+
+    @overload
+    def list_organization_feedback(
+        self,
+        *,
+        organization_id: str,
+        page_size: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        page_token: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        resolved: bool | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        skip: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[True] = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> AdminAPIClientResult[Literal[HTTPStatus.OK], ListFeedbackResponse]: ...
+    @overload
+    def list_organization_feedback(
+        self,
+        *,
+        organization_id: str,
+        page_size: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        page_token: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        resolved: bool | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        skip: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[False],
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.OK], ListFeedbackResponse]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ): ...
+    def list_organization_feedback(
+        self,
+        *,
+        organization_id: str,
+        page_size: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        page_token: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        resolved: bool | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        skip: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: bool = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.OK], ListFeedbackResponse]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ):
+        return cast(
+            (
+                AdminAPIClientResult[Literal[HTTPStatus.OK], ListFeedbackResponse]
+                | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+            ),
+            self._route_handler(
+                path="/v1/m/organizations/{organization_id}/feedback",
+                method=HTTPMethod.GET,
+                default_status=HTTPStatus.OK,
+                models={
+                    HTTPStatus.OK: ListFeedbackResponse,
+                    HTTPStatus.BAD_REQUEST: HTTPExceptionError,
+                    HTTPStatus.UNAUTHORIZED: HTTPExceptionError,
+                    HTTPStatus.FORBIDDEN: HTTPExceptionError,
+                    HTTPStatus.NOT_FOUND: HTTPExceptionError,
+                    HTTPStatus.UNPROCESSABLE_CONTENT: AdminAPIClientHTTPValidationError,
+                },
+                path_params={
+                    "organization_id": organization_id,
+                },
+                query_params={
+                    "page_size": page_size,
+                    "page_token": page_token,
+                    "resolved": resolved,
+                    "skip": skip,
+                },
+                raise_if_not_default_status=raise_if_not_default_status,
+                client_exts=client_exts,
+            ),
+        )
+
+    @overload
+    def list_all_feedback(
+        self,
+        *,
+        organization_id: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        page_size: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        page_token: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        resolved: bool | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        skip: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        tag: FeedbackTag | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        untagged: bool = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[True] = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> AdminAPIClientResult[Literal[HTTPStatus.OK], ListFeedbackResponse]: ...
+    @overload
+    def list_all_feedback(
+        self,
+        *,
+        organization_id: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        page_size: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        page_token: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        resolved: bool | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        skip: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        tag: FeedbackTag | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        untagged: bool = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[False],
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.OK], ListFeedbackResponse]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ): ...
+    def list_all_feedback(
+        self,
+        *,
+        organization_id: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        page_size: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        page_token: str | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        resolved: bool | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        skip: int = ADMIN_API_CLIENT_NOT_REQUIRED,
+        tag: FeedbackTag | None = ADMIN_API_CLIENT_NOT_REQUIRED,
+        untagged: bool = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: bool = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.OK], ListFeedbackResponse]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ):
+        return cast(
+            (
+                AdminAPIClientResult[Literal[HTTPStatus.OK], ListFeedbackResponse]
+                | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+            ),
+            self._route_handler(
+                path="/v1/m/feedback",
+                method=HTTPMethod.GET,
+                default_status=HTTPStatus.OK,
+                models={
+                    HTTPStatus.OK: ListFeedbackResponse,
+                    HTTPStatus.BAD_REQUEST: HTTPExceptionError,
+                    HTTPStatus.UNAUTHORIZED: HTTPExceptionError,
+                    HTTPStatus.FORBIDDEN: HTTPExceptionError,
+                    HTTPStatus.NOT_FOUND: HTTPExceptionError,
+                    HTTPStatus.UNPROCESSABLE_CONTENT: AdminAPIClientHTTPValidationError,
+                },
+                query_params={
+                    "organization_id": organization_id,
+                    "page_size": page_size,
+                    "page_token": page_token,
+                    "resolved": resolved,
+                    "skip": skip,
+                    "tag": tag,
+                    "untagged": untagged,
+                },
+                raise_if_not_default_status=raise_if_not_default_status,
+                client_exts=client_exts,
+            ),
+        )
+
+    @overload
+    def update_feedback(
+        self,
+        *,
+        body: UpdateFeedbackRequest,
+        feedback_id: str,
+        organization_id: str,
+        raise_if_not_default_status: Literal[True] = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> AdminAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]: ...
+    @overload
+    def update_feedback(
+        self,
+        *,
+        body: UpdateFeedbackRequest,
+        feedback_id: str,
+        organization_id: str,
+        raise_if_not_default_status: Literal[False],
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ): ...
+    def update_feedback(
+        self,
+        *,
+        body: UpdateFeedbackRequest,
+        feedback_id: str,
+        organization_id: str,
+        raise_if_not_default_status: bool = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ):
+        return cast(
+            (
+                AdminAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
+                | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+            ),
+            self._route_handler(
+                path="/v1/m/organizations/{organization_id}/feedback/{feedback_id}",
+                method=HTTPMethod.PATCH,
+                default_status=HTTPStatus.NO_CONTENT,
+                models={
+                    HTTPStatus.NO_CONTENT: Any,
+                    HTTPStatus.BAD_REQUEST: HTTPExceptionError,
+                    HTTPStatus.UNAUTHORIZED: HTTPExceptionError,
+                    HTTPStatus.FORBIDDEN: HTTPExceptionError,
+                    HTTPStatus.NOT_FOUND: HTTPExceptionError,
+                    HTTPStatus.UNPROCESSABLE_CONTENT: AdminAPIClientHTTPValidationError,
+                },
+                path_params={
+                    "feedback_id": feedback_id,
+                    "organization_id": organization_id,
+                },
+                body_params={
+                    "body": body,
+                },
+                raise_if_not_default_status=raise_if_not_default_status,
+                client_exts=client_exts,
+            ),
+        )
+
+    @overload
+    def delete_feedback(
+        self,
+        *,
+        feedback_id: str,
+        organization_id: str,
+        allow_missing: bool = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[True] = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> AdminAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]: ...
+    @overload
+    def delete_feedback(
+        self,
+        *,
+        feedback_id: str,
+        organization_id: str,
+        allow_missing: bool = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[False],
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ): ...
+    def delete_feedback(
+        self,
+        *,
+        feedback_id: str,
+        organization_id: str,
+        allow_missing: bool = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: bool = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+    ):
+        return cast(
+            (
+                AdminAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
+                | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], AdminAPIClientHTTPValidationError]
+            ),
+            self._route_handler(
+                path="/v1/m/organizations/{organization_id}/feedback/{feedback_id}",
+                method=HTTPMethod.DELETE,
+                default_status=HTTPStatus.NO_CONTENT,
+                models={
+                    HTTPStatus.NO_CONTENT: Any,
+                    HTTPStatus.BAD_REQUEST: HTTPExceptionError,
+                    HTTPStatus.UNAUTHORIZED: HTTPExceptionError,
+                    HTTPStatus.FORBIDDEN: HTTPExceptionError,
+                    HTTPStatus.NOT_FOUND: HTTPExceptionError,
+                    HTTPStatus.UNPROCESSABLE_CONTENT: AdminAPIClientHTTPValidationError,
+                },
+                path_params={
+                    "feedback_id": feedback_id,
+                    "organization_id": organization_id,
+                },
+                query_params={
+                    "allow_missing": allow_missing,
                 },
                 raise_if_not_default_status=raise_if_not_default_status,
                 client_exts=client_exts,

@@ -390,3 +390,18 @@ class SnapshotStatus(enum.StrEnum):
 
     SUCCESS = "success"
     FAILED = "failed"
+
+
+class FeedbackTag(enum.StrEnum):
+    """The area of Evidential that a feedback item is about."""
+
+    EXPERIMENT_DESIGN = "experiment_design"
+    DATASOURCE_SETUP = "datasource_setup"
+    EXPERIMENT_ANALYSIS = "experiment_analysis"
+    ASSIGNMENTS = "assignments"
+    INTEGRATIONS = "integrations"
+    ORGANIZATION_SETTINGS = "organization_settings"
+    BUG = "bug"
+    FEATURE_REQUEST = "feature_request"
+    HELP = "help"
+    OTHER = "other"

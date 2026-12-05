@@ -142,3 +142,25 @@ def convert_api_snapshot_status_to_snapshot_status(status: aapi.SnapshotStatus) 
             return "success"
         case aapi.SnapshotStatus.FAILED:
             return "failed"
+
+
+def convert_feedback_to_summary(feedback: tables.Feedback) -> aapi.FeedbackSummary:
+    """Converts feedback to the API type.
+
+    Reads feedback.user and feedback.organization, so preload them when converting many rows.
+    """
+    author = feedback.user
+    return aapi.FeedbackSummary(
+        id=feedback.id,
+        organization_id=feedback.organization_id,
+        organization_name=feedback.organization.name,
+        created_at=feedback.created_at,
+        updated_at=feedback.updated_at,
+        text=feedback.text,
+        # Drop tags that are no longer FeedbackTag values, rather than failing to list the feedback.
+        tags=[aapi.FeedbackTag(tag) for tag in feedback.tags if tag in aapi.FeedbackTag],
+        resolved=feedback.resolved_at is not None,
+        resolved_at=feedback.resolved_at,
+        author_email=author.email if author is not None else None,
+        author_deleted=feedback.user_id is None,
+    )
