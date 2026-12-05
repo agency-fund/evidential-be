@@ -480,7 +480,7 @@ class ExperimentStorageConverter:
                 experiment.arms = [
                     tables.Arm(
                         name=arm.arm_name,
-                        description=arm.arm_description,
+                        description=arm.arm_description or "",
                         arm_weight=arm.arm_weight,
                         position=i,
                         experiment_id=experiment.id,
@@ -511,7 +511,7 @@ class ExperimentStorageConverter:
                     experiment.contexts = [
                         tables.Context(
                             name=context.context_name,
-                            description=context.context_description,
+                            description=context.context_description or "",
                             value_type=context.value_type.value,
                             experiment_id=experiment.id,
                         )
@@ -542,7 +542,7 @@ class ExperimentStorageConverter:
                 experiment.arms = [
                     tables.Arm(
                         name=arm.arm_name,
-                        description=arm.arm_description,
+                        description=arm.arm_description or "",
                         arm_weight=arm.arm_weight,
                         position=i,
                         experiment_id=experiment.id,
