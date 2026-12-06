@@ -42,14 +42,14 @@
 | src/xngin/apiserver/openapi.py                                                     |       27 |        3 |     89% |113, 178, 180 |
 | src/xngin/apiserver/pagination.py                                                  |      116 |       14 |     88% |47-48, 53-55, 61, 68, 98, 233, 235, 246-249 |
 | src/xngin/apiserver/request\_encapsulation\_middleware.py                          |       69 |        3 |     96% |   113-115 |
-| src/xngin/apiserver/routers/admin/admin\_api.py                                    |      605 |       21 |     97% |267, 279, 290, 294, 508, 1109-1113, 1299, 1335, 1484, 1533-1539, 1554, 1561, 1589, 1841, 1884 |
+| src/xngin/apiserver/routers/admin/admin\_api.py                                    |      612 |       21 |     97% |267, 279, 290, 294, 508, 1109-1113, 1299, 1335, 1484, 1533-1539, 1554, 1561, 1589, 1871, 1914 |
 | src/xngin/apiserver/routers/admin/admin\_api\_converters.py                        |       62 |        7 |     89% |75-76, 86, 114-115, 125-126 |
 | src/xngin/apiserver/routers/admin/admin\_api\_types.py                             |      149 |        2 |     99% |    39, 41 |
 | src/xngin/apiserver/routers/admin/generic\_handlers.py                             |       21 |        1 |     95% |        47 |
-| src/xngin/apiserver/routers/admin/test\_admin\_api.py                              |     1888 |        3 |     99% |2850, 2863-2864 |
+| src/xngin/apiserver/routers/admin/test\_admin\_api.py                              |     1911 |        3 |     99% |2895, 2908-2909 |
 | src/xngin/apiserver/routers/admin/test\_admin\_extra.py                            |      111 |        5 |     95% |99, 130-131, 159-160 |
 | src/xngin/apiserver/routers/admin/test\_admin\_users\_api.py                       |      393 |        1 |     99% |        34 |
-| src/xngin/apiserver/routers/admin\_integrations/admin\_integrations\_api.py        |      152 |        2 |     99% |  174, 395 |
+| src/xngin/apiserver/routers/admin\_integrations/admin\_integrations\_api.py        |      152 |        2 |     99% |  174, 397 |
 | src/xngin/apiserver/routers/admin\_integrations/admin\_integrations\_api\_types.py |       15 |        1 |     93% |        26 |
 | src/xngin/apiserver/routers/auth/auth\_api.py                                      |      177 |        2 |     99% |   74, 211 |
 | src/xngin/apiserver/routers/auth/auth\_dependencies.py                             |      124 |        3 |     98% |255, 277-279 |
@@ -59,25 +59,25 @@
 | src/xngin/apiserver/routers/auth/test\_auth\_dependencies.py                       |      361 |        7 |     98% | 54, 61-67 |
 | src/xngin/apiserver/routers/auth/test\_discovery.py                                |      233 |        1 |     99% |        90 |
 | src/xngin/apiserver/routers/auth/token\_cryptor.py                                 |       40 |        4 |     90% |16-17, 52-53 |
-| src/xngin/apiserver/routers/common\_api\_types.py                                  |      453 |       25 |     94% |236, 238, 591, 593, 595, 652, 976, 979, 998, 1290, 1299, 1302-1303, 1313, 1315, 1325, 1327, 1345, 1678, 1685, 1875, 2061, 2063-2065 |
+| src/xngin/apiserver/routers/common\_api\_types.py                                  |      454 |       25 |     94% |237, 239, 592, 594, 596, 653, 977, 980, 999, 1302, 1311, 1314-1315, 1325, 1327, 1337, 1339, 1357, 1690, 1697, 1887, 2073, 2075-2077 |
 | src/xngin/apiserver/routers/common\_enums.py                                       |      187 |       18 |     90% |67, 69, 95, 97, 99, 106, 161-162, 221, 276-279, 288, 327-328, 332, 364 |
 | src/xngin/apiserver/routers/devidp.py                                              |      188 |        1 |     99% |       282 |
-| src/xngin/apiserver/routers/experiments/experiments\_api.py                        |       97 |        4 |     96% |132-134, 355 |
-| src/xngin/apiserver/routers/experiments/experiments\_common.py                     |      505 |       26 |     95% |284, 404-405, 428, 506, 517, 559-560, 571, 606, 611, 713, 805-806, 831, 975, 979, 1000-1001, 1004, 1133, 1203-1204, 1241, 1252, 1369 |
+| src/xngin/apiserver/routers/experiments/experiments\_api.py                        |      106 |        4 |     96% |135-137, 358 |
+| src/xngin/apiserver/routers/experiments/experiments\_common.py                     |      507 |       25 |     95% |284, 404-405, 428, 506, 517, 559-560, 571, 606, 611, 713, 805-806, 831, 975, 979, 1004-1005, 1008, 1137, 1213-1214, 1251, 1397 |
 | src/xngin/apiserver/routers/experiments/experiments\_common\_csv.py                |       89 |        4 |     96% |42, 105, 239-240 |
 | src/xngin/apiserver/routers/experiments/experiments\_dependencies.py               |       46 |        3 |     93% |56, 77, 84 |
 | src/xngin/apiserver/routers/experiments/property\_filters.py                       |       94 |        5 |     95% |94-95, 145, 157-158 |
-| src/xngin/apiserver/routers/experiments/test\_experiments\_api.py                  |      627 |        7 |     99% |77, 188-189, 1287, 1292-1293, 1332 |
-| src/xngin/apiserver/routers/experiments/test\_experiments\_common.py               |     1394 |       11 |     99% |276-277, 287, 1713-1715, 2300-2301, 2749, 3025-3026 |
+| src/xngin/apiserver/routers/experiments/test\_experiments\_api.py                  |      680 |        7 |     99% |80, 191-192, 1290, 1295-1296, 1335 |
+| src/xngin/apiserver/routers/experiments/test\_experiments\_common.py               |     1461 |        9 |     99% |282-283, 293, 1719-1721, 2306-2307, 2755 |
 | src/xngin/apiserver/routers/experiments/test\_property\_filters.py                 |       58 |        1 |     98% |        25 |
 | src/xngin/apiserver/routers/healthchecks\_api.py                                   |       32 |        1 |     97% |        55 |
 | src/xngin/apiserver/routers/test\_assignment\_adapters.py                          |      235 |        1 |     99% |       103 |
 | src/xngin/apiserver/settings.py                                                    |      132 |       21 |     84% |65, 72, 123-124, 184, 189, 195-196, 248-251, 270, 292, 303, 305, 330, 339, 342, 356, 359 |
 | src/xngin/apiserver/sql/queries.py                                                 |       33 |        4 |     88% | 21, 56-58 |
-| src/xngin/apiserver/sqla/tables.py                                                 |      360 |        3 |     99% |67, 464, 468 |
+| src/xngin/apiserver/sqla/tables.py                                                 |      362 |        3 |     99% |67, 464, 468 |
 | src/xngin/apiserver/storage/bootstrap.py                                           |      100 |        5 |     95% |346, 349, 451-453 |
 | src/xngin/apiserver/storage/bootstrap\_snapshots.py                                |      253 |       49 |     81% |134, 144-152, 169, 184, 186, 189-190, 196, 199, 201, 206, 211, 216, 306-308, 388, 396, 407, 504, 510, 522, 534, 580, 606-611, 627-654 |
-| src/xngin/apiserver/storage/storage\_format\_converters.py                         |      208 |       11 |     95% |49, 150, 155-156, 273, 311, 329, 366, 502, 563-564 |
+| src/xngin/apiserver/storage/storage\_format\_converters.py                         |      211 |       11 |     95% |49, 150, 155-156, 273, 311, 329, 367, 503, 565-566 |
 | src/xngin/apiserver/storage/test\_bootstrap\_bigquery.py                           |       21 |        6 |     71% |26-27, 38-43 |
 | src/xngin/apiserver/test\_handler\_routes.py                                       |       49 |        4 |     92% |90, 93, 99, 103 |
 | src/xngin/apiserver/test\_request\_context\_middleware.py                          |      148 |        2 |     99% |    45, 49 |
@@ -86,7 +86,7 @@
 | src/xngin/apiserver/testing/helpers.py                                             |      104 |       21 |     80% |39, 58, 73, 75, 88, 98, 102, 104, 108, 148, 165-179 |
 | src/xngin/apiserver/testing/stress\_dwh\_def.py                                    |       73 |        1 |     99% |       299 |
 | src/xngin/apiserver/testing/stress\_loaders.py                                     |       56 |       16 |     71% |67-79, 85-106 |
-| src/xngin/apiserver/testing/worker\_helpers.py                                     |      167 |       13 |     92% |125, 188, 236-238, 244, 247, 263, 269, 277-279, 295 |
+| src/xngin/apiserver/testing/worker\_helpers.py                                     |      169 |       13 |     92% |127, 190, 238-240, 246, 249, 265, 271, 279-281, 297 |
 | src/xngin/apiserver/worker/attempts.py                                             |      123 |        4 |     97% |242-243, 257-258 |
 | src/xngin/apiserver/worker/jobs/bandit\_outcomes.py                                |       34 |        1 |     97% |        68 |
 | src/xngin/apiserver/worker/jobs/base.py                                            |       39 |        1 |     97% |        62 |
@@ -110,7 +110,7 @@
 | src/xngin/stats/assignment.py                                                      |      100 |        1 |     99% |       314 |
 | src/xngin/stats/balance.py                                                         |       78 |        2 |     97% |  110, 212 |
 | src/xngin/stats/bandit\_analysis.py                                                |       73 |        4 |     95% |134, 136, 199-200 |
-| src/xngin/stats/bandit\_sampling.py                                                |       86 |        7 |     92% |184, 219, 226, 254, 282, 284, 316 |
+| src/xngin/stats/bandit\_sampling.py                                                |      115 |       11 |     90% |235, 243, 278, 285, 313, 346, 348, 362, 368, 372, 401 |
 | src/xngin/stats/bandit\_weights\_to\_prior.py                                      |       48 |        3 |     94% |30, 78, 122 |
 | src/xngin/stats/cluster\_icc.py                                                    |       71 |        2 |     97% |    38, 62 |
 | src/xngin/stats/cluster\_power.py                                                  |      146 |        5 |     97% |204, 226, 279, 282, 376 |
@@ -122,9 +122,9 @@
 | src/xngin/xsecrets/secretservice.py                                                |       64 |        7 |     89% |37, 45-46, 51-52, 104, 126 |
 | src/xngin/xsecrets/test\_gcp\_kms\_provider.py                                     |      103 |       26 |     75% |40-42, 170-175, 182-189, 195-199, 206, 213-224 |
 | src/xngin/xsecrets/test\_nacl\_provider.py                                         |       48 |        1 |     98% |        25 |
-| **TOTAL**                                                                          | **24614** | **1266** | **95%** |           |
+| **TOTAL**                                                                          | **24906** | **1267** | **95%** |           |
 
-131 files skipped due to complete coverage.
+132 files skipped due to complete coverage.
 
 
 ## Setup coverage badge
