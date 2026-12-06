@@ -2758,7 +2758,7 @@ def test_create_assignment_for_participant_stopped_reason(
     [ExperimentsType.FREQ_ONLINE, ExperimentsType.MAB_ONLINE, ExperimentsType.CMAB_ONLINE],
 )
 def test_create_assignment_for_participant_returns_assignment_created_concurrently(
-    xngin_session, testing_datasource, experiment_type
+    xngin_session, testing_datasource, experiment_type, mocker
 ):
     """A request that loses the race to assign a participant returns the winner's assignment instead of failing."""
     experiment = insert_experiment_and_arms(xngin_session, testing_datasource.ds, experiment_type=experiment_type)
@@ -2776,11 +2776,9 @@ def test_create_assignment_for_participant_returns_assignment_created_concurrent
         ).scalar_one()
         conn.execute(insert(tables.ArmStats).values(arm_id=winner_arm.id, population=1))
 
-    with (
-        patch.object(experiments_common, "choose_online_arm", return_value=loser_arm),
-        patch.object(experiments_common, "choose_bandit_arm", return_value=loser_arm),
-    ):
-        assignment = create_assignment_for_participant(xngin_session, experiment, "p1", context_vals)
+    mocker.patch.object(experiments_common, "choose_online_arm", return_value=loser_arm)
+    mocker.patch.object(experiments_common, "choose_bandit_arm", return_value=loser_arm)
+    assignment = create_assignment_for_participant(xngin_session, experiment, "p1", context_vals)
 
     assert assignment is not None
     assert assignment.arm_id == winner_arm.id
