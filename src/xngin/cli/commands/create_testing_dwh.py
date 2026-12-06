@@ -76,7 +76,6 @@ def _validate_src(v: Path) -> Path:
     raise typer.BadParameter("--src must end in .csv, .csv.zst, .jsonl or .jsonl.zst")
 
 
-# We can detect files stored in git-lfs by looking for this prefix
 _LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/"
 
 
