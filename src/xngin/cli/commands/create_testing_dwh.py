@@ -76,6 +76,23 @@ def _validate_src(v: Path) -> Path:
     raise typer.BadParameter("--src must end in .csv, .csv.zst, .jsonl or .jsonl.zst")
 
 
+_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/"
+
+
+def _check_source_file(path: Path) -> None:
+    """Fails with a helpful message if path is missing or is a Git LFS pointer rather than the data itself."""
+    if not path.is_file():
+        fail(f"{path} not found.", code=2)
+    with path.open("rb") as f:
+        head = f.read(len(_LFS_POINTER_PREFIX))
+    if head == _LFS_POINTER_PREFIX:
+        fail(
+            f"{path} is a Git LFS pointer, not the data itself. Fetch the LFS files with "
+            "`git lfs install --local && git lfs pull`, then try again.",
+            code=2,
+        )
+
+
 def _df_to_ddl(df: DataFrame, *, table_name: str) -> str:
     """Helper to transform a DataFrame into a CREATE TABLE statement."""
     # TODO: replace these types with more generic/widely supported defaults.
@@ -554,6 +571,9 @@ def create_testing_dwh(
         )
         for table_src, table_schema_name, table_table_name, table_views in tables
     ]
+
+    for source, _ in dests:
+        _check_source_file(source.path)
 
     if create_db:
         create_database_if_absent(dests[0][1].url)
