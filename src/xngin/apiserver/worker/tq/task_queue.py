@@ -167,7 +167,6 @@ class TaskQueue:
         """Handle a task."""
         if task.retry_count > self.max_retries:
             # Reclaimed from a process that died during the task's last allowed attempt, so it is not run again.
-            logger.warning(f"Task {task.id} was orphaned while running with no retries left, marked as dead")
             self._mark_task_dead(conn, task, "Orphaned while running, with no retries left.")
             return
 
@@ -196,12 +195,13 @@ class TaskQueue:
                 t"""
                 UPDATE tasks
                 SET status = 'success', updated_at = NOW(), message = null
-                WHERE id = {task.id}
+                WHERE id = {task.id} AND status = 'running' AND retry_count = {task.retry_count}
                 """
             )
-            conn.commit()
+            owned = self._commit_if_owned(conn, cur, task)
+        if owned:
             logger.info(f"Task {task.id} completed and marked as successful")
-        self._count_outcome(task, "succeeded")
+            self._count_outcome(task, "succeeded")
 
     def _mark_task_dead(self, conn: psycopg.Connection, task: Task, message: str) -> None:
         """Mark a task as dead without running it, when its lost attempt has already been counted."""
@@ -210,14 +210,17 @@ class TaskQueue:
                 t"""
                 UPDATE tasks
                 SET status = 'dead', updated_at = NOW(), message = {message}
-                WHERE id = {task.id}
+                WHERE id = {task.id} AND status = 'running' AND retry_count = {task.retry_count}
                 """
             )
-            conn.commit()
-        self._count_outcome(task, "failed")
+            owned = self._commit_if_owned(conn, cur, task)
+        if owned:
+            logger.warning(f"Task {task.id} marked as dead: {message}")
+            self._count_outcome(task, "failed")
 
     def _mark_task_failed(self, conn: psycopg.Connection, task: Task, err: str) -> None:
         """Mark a task as failed."""
+        backoff_minutes = min(2**task.retry_count, 15)
         with conn.cursor() as cur:
             if task.retry_count >= self.max_retries:
                 # Mark as dead if max retries reached
@@ -228,14 +231,10 @@ class TaskQueue:
                         retry_count = retry_count + 1,
                         updated_at = NOW(),
                         message = {err}
-                    WHERE id = {task.id}
+                    WHERE id = {task.id} AND status = 'running' AND retry_count = {task.retry_count}
                     """
                 )
-                logger.warning(f"Task {task.id} failed and reached max retries, marked as dead")
             else:
-                # Calculate backoff time for next retry
-                backoff_minutes = min(2**task.retry_count, 15)
-
                 # Reset to pending for retry with embargo using Postgres interval
                 cur.execute(
                     t"""
@@ -245,15 +244,33 @@ class TaskQueue:
                         updated_at = NOW(),
                         embargo_until = NOW() + make_interval(mins => {backoff_minutes}),
                         message = {err}
-                    WHERE id = {task.id}
+                    WHERE id = {task.id} AND status = 'running' AND retry_count = {task.retry_count}
                     """
                 )
-                logger.info(
-                    f"Task {task.id} failed, retry count now {task.retry_count + 1}, next attempt after "
-                    f"{backoff_minutes} minutes"
-                )
-            conn.commit()
+            owned = self._commit_if_owned(conn, cur, task)
+        if not owned:
+            return
+        if task.retry_count >= self.max_retries:
+            logger.warning(f"Task {task.id} failed and reached max retries, marked as dead")
+        else:
+            logger.info(
+                f"Task {task.id} failed, retry count now {task.retry_count + 1}, next attempt after "
+                f"{backoff_minutes} minutes"
+            )
         self._count_outcome(task, "failed")
+
+    def _commit_if_owned(self, conn: psycopg.Connection, cur: psycopg.Cursor, task: Task) -> bool:
+        """Commits the outcome update in cur, and returns whether it applied.
+
+        Each outcome update matches only the status and retry count that the task was fetched with. Every reclaim
+        and every retry increments the retry count, so the update matches nothing once another worker has claimed the
+        task. That worker's outcome stands, and this attempt's outcome is dropped.
+        """
+        conn.commit()
+        if cur.rowcount == 1:
+            return True
+        logger.warning(f"Task {task.id} was claimed by another worker before this attempt finished, outcome dropped")
+        return False
 
     def _count_outcome(self, task: Task, outcome: str) -> None:
         sentry_sdk.metrics.count(f"worker.tasks.{outcome}", 1, attributes={"task_type": task.task_type})
