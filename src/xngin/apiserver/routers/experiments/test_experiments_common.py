@@ -2621,9 +2621,8 @@ def test_create_assignment_for_participant(xngin_session, testing_datasource):
     assert assignment_freq_online.arm_name == freq_online_arm_map[str(assignment_freq_online.arm_id)]
     assert not assignment_freq_online.strata
 
-    # But that if we try to create an assignment for a participant that already has one, it triggers an error.
-    with pytest.raises(ExperimentsAssignmentError, match="Failed to assign participant"):
-        create_assignment_for_participant(xngin_session, freq_online_experiment, "new_id")
+    # But that if we try to create an assignment for a participant that already has one, we get the existing one.
+    assert create_assignment_for_participant(xngin_session, freq_online_experiment, "new_id") == assignment_freq_online
 
     # For MAB experiments
     # Assert that we do create new assignments for online MAB experiments
@@ -2635,9 +2634,8 @@ def test_create_assignment_for_participant(xngin_session, testing_datasource):
     assert not mab_assignment.context_values
     assert mab_assignment.created_at is not None
 
-    # But that if we try to create an assignment for a participant that already has one, it triggers an error.
-    with pytest.raises(ExperimentsAssignmentError, match="Failed to assign participant"):
-        create_assignment_for_participant(xngin_session, mab_experiment, "new_id")
+    # But that if we try to create an assignment for a participant that already has one, we get the existing one.
+    assert create_assignment_for_participant(xngin_session, mab_experiment, "new_id") == mab_assignment
 
 
 def test_create_assignment_for_participant_with_unbalanced_arms(xngin_session, testing_datasource):
@@ -2753,6 +2751,50 @@ def test_create_assignment_for_participant_stopped_reason(
         assert datetime.now(UTC) - experiment.stopped_assignments_at < timedelta(seconds=1)
     else:
         assert experiment.stopped_assignments_at is None
+
+
+@pytest.mark.parametrize(
+    "experiment_type",
+    [ExperimentsType.FREQ_ONLINE, ExperimentsType.MAB_ONLINE, ExperimentsType.CMAB_ONLINE],
+)
+def test_create_assignment_for_participant_returns_assignment_created_concurrently(
+    xngin_session, testing_datasource, experiment_type
+):
+    """A request that loses the race to assign a participant returns the winner's assignment instead of failing."""
+    experiment = insert_experiment_and_arms(xngin_session, testing_datasource.ds, experiment_type=experiment_type)
+    context_vals = [1.0, 1.0] if experiment_type == ExperimentsType.CMAB_ONLINE else None
+    winner_arm, loser_arm = sorted(experiment.arms, key=lambda a: a.name)[:2]
+
+    # Another request assigns the participant and commits after this request found no existing assignment.
+    table = tables.ArmAssignment if experiment_type == ExperimentsType.FREQ_ONLINE else tables.Draw
+    extra = {"strata": []} if table is tables.ArmAssignment else {"context_vals": context_vals}
+    with database.get_engine().begin() as conn:
+        winner_created_at = conn.execute(
+            insert(table)
+            .values(experiment_id=experiment.id, participant_id="p1", arm_id=winner_arm.id, **extra)
+            .returning(table.created_at)
+        ).scalar_one()
+        conn.execute(insert(tables.ArmStats).values(arm_id=winner_arm.id, population=1))
+
+    with (
+        patch.object(experiments_common, "choose_online_arm", return_value=loser_arm),
+        patch.object(experiments_common, "choose_bandit_arm", return_value=loser_arm),
+    ):
+        assignment = create_assignment_for_participant(xngin_session, experiment, "p1", context_vals)
+
+    assert assignment is not None
+    assert assignment.arm_id == winner_arm.id
+    assert assignment.arm_name == winner_arm.name
+    assert assignment.created_at == winner_created_at
+    populations = dict(
+        xngin_session.execute(
+            select(tables.ArmStats.arm_id, tables.ArmStats.population).where(
+                tables.ArmStats.arm_id.in_([arm.id for arm in experiment.arms])
+            )
+        ).all()
+    )
+    assert populations.get(winner_arm.id) == 1
+    assert loser_arm.id not in populations
 
 
 def test_create_assignment_for_participant_does_not_stop_an_experiment_extended_concurrently(
