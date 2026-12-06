@@ -1088,7 +1088,7 @@ def create_feedback(
         organization_id=organization.id,
         user_id=user.id,
         text=body.text,
-        tags=[tag.value for tag in body.tags],
+        tags=sorted([tag.value for tag in body.tags]),
     )
     session.add(feedback)
     session.commit()
@@ -1135,6 +1135,11 @@ def list_all_feedback(
 
     Privileged users only.
     """
+    if tag is not None and untagged:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Cannot specify a tag and set untagged to true at the same time.",
+        )
     stmt = select(tables.Feedback)
     if organization_id is not None:
         stmt = stmt.where(tables.Feedback.organization_id == organization_id)

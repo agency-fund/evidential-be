@@ -53,7 +53,8 @@ def test_member_can_send_but_not_read_resolve_or_delete(aclient_unpriv: AdminAPI
         ),
     ).data
     assert created.text == "How do I add a metric?"
-    assert created.tags == [FeedbackTag.HELP, FeedbackTag.EXPERIMENT_DESIGN]
+    # tags should be sorted alphabetically
+    assert created.tags == [FeedbackTag.EXPERIMENT_DESIGN, FeedbackTag.HELP]
     assert created.author_email == UNPRIVILEGED_EMAIL
     assert created.author_deleted is False
     assert created.organization_name == "feedback-member"
@@ -169,6 +170,10 @@ def test_list_all_feedback_filters_by_organization_and_tag(
 
     # Request directly because the typed client cannot send a tag that is not a FeedbackTag.
     response = aclient.client.get("/v1/m/feedback", params={"tag": "not_a_tag"})
+    assert response.status_code == 422, response.text
+
+    # Request cannot send a tag and set untagged to true at the same time.
+    response = aclient.client.get("/v1/m/feedback", params={"tag": "bug", "untagged": "true"})
     assert response.status_code == 422, response.text
 
 
