@@ -17,6 +17,7 @@ from fastapi import (
     FastAPI,
     Query,
     Response,
+    status,
 )
 from fastapi.responses import StreamingResponse
 from loguru import logger
@@ -47,7 +48,8 @@ from xngin.apiserver.routers.experiments.experiments_common import (
     create_assignment_for_participant,
     get_existing_assignment_for_participant,
     get_or_create_assignment_for_participant,
-    update_bandit_arm_with_outcome_impl,
+    record_bandit_outcome_impl,
+    update_bandit_arms_impl,
 )
 from xngin.apiserver.routers.experiments.experiments_common_csv import (
     CsvStreamingResponse,
@@ -55,8 +57,9 @@ from xngin.apiserver.routers.experiments.experiments_common_csv import (
 )
 from xngin.apiserver.settings import Datasource
 from xngin.apiserver.sqla import tables
-from xngin.apiserver.storage.storage_format_converters import ExperimentStorageConverter
+from xngin.apiserver.storage.storage_format_converters import ExperimentStorageConverter, to_arm_bandit
 
+GENERIC_SUCCESS = Response(status_code=status.HTTP_204_NO_CONTENT)
 JSON_STREAM_ROWS_PER_YIELD = 1_000
 
 
@@ -376,7 +379,8 @@ def get_assignment_cmab(
     "/experiments/{experiment_id}/assignments/{participant_id}/outcome",
     summary="Record a bandit arm outcome for a participant.",
     description="""
-    Records the outcome for a participant's assigned arm and returns the updated arm parameters.
+    Records the outcome for a participant's assigned arm, but does NOT update the arm parameters.
+    Arms are updated by a separate endpoint, or via a background job.
 
     Use this in push integrations to report each outcome as it happens. Applies only to MAB or
     CMAB experiments using push-based integrations.
@@ -405,8 +409,8 @@ def update_bandit_arm_with_participant_outcome(
             "connected data warehouse. Remove this call from your application / workflow."
         )
 
-    # Update the arm with the outcome. A CMAB experiment's contexts load lazily from here.
-    updated_arm = update_bandit_arm_with_outcome_impl(
+    # Store the outcome only.
+    arm_id = record_bandit_outcome_impl(
         xngin_session=session,
         experiment=experiment,
         participant_id=participant_id,
@@ -414,16 +418,47 @@ def update_bandit_arm_with_participant_outcome(
     )
     session.commit()
 
-    return ArmBandit(
-        arm_id=updated_arm.id,
-        arm_name=updated_arm.name,
-        arm_description=updated_arm.description,
-        alpha_init=updated_arm.alpha_init,
-        beta_init=updated_arm.beta_init,
-        alpha=updated_arm.alpha,
-        beta=updated_arm.beta,
-        mu_init=updated_arm.mu_init,
-        sigma_init=updated_arm.sigma_init,
-        mu=updated_arm.mu,
-        covariance=updated_arm.covariance,
-    )
+    arm = next(arm for arm in experiment.arms if arm.id == arm_id)
+    return to_arm_bandit(arm)
+
+
+@router.post(
+    "/experiments/{experiment_id}/arms/update",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Update a bandit experiment's arms from newly recorded outcomes.",
+    description="""
+    Updates every arm's parameters with the outcomes recorded since the arm was last updated.
+    Each outcome is applied to an arm exactly once.
+
+    Evidential updates arms per the experiment's `update_frequency_hours` setting.
+    Call this to request we apply updates as soon as possible. It is safe to call repeatedly: an
+    update with no new outcomes leaves the arms unchanged.
+
+    Set `update_from_initial_prior=true` to instead rebuild every arm from its initial prior using all
+    outcomes recorded so far.
+
+    Applies only to MAB and CMAB experiments. The endpoint returns a 422 error for other experiment
+    types.
+    Returns a 204 No Content response on success. To get the updated arms, call `GET experiments/{experiment_id}`
+    """,
+)
+def update_bandit_arms(
+    experiment: Annotated[tables.Experiment, Depends(edeps.experiment_with_datasource_and_fields)],
+    session: Annotated[Session, Depends(xngin_sync_db_session)],
+    update_from_initial_prior: Annotated[
+        bool,
+        Query(
+            description=(
+                "When true, rebuild every arm from its initial prior using all recorded outcomes, "
+                "instead of applying only the outcomes recorded since the last update."
+            )
+        ),
+    ] = False,
+):
+    if not ExperimentsType(experiment.experiment_type).is_bandit():
+        raise LateValidationError("Only bandit experiments have arms to update.")
+
+    update_bandit_arms_impl(session, experiment, update_from_initial_prior=update_from_initial_prior)
+    session.commit()
+
+    return GENERIC_SUCCESS

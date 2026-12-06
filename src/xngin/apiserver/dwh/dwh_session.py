@@ -349,8 +349,8 @@ class DwhSession:
 
         Args:
             table_name: Name of the table to inspect. Only unqualified table names are supported.
-            use_sa_autoload: Whether to use SQLAlchemy reflection. If None, uses config default.
-            check_readable: Whether to check that we have permission to read the table's rows. Callers that also
+            use_sa_autoload: When true, use SQLAlchemy reflection. If None, uses config default.
+            check_readable: When true, check that we have permission to read the table's rows. Callers that also
               invoke other query methods on the DwhSession may set check_readable to False, saving a round-trip.
 
         Returns:
@@ -488,7 +488,7 @@ class DwhSession:
             select_columns: DWH columns to return.
             filters: Filter conditions to apply
             n: Number of participants to retrieve
-            use_sa_autoload: Whether to use SQLAlchemy reflection. If None, uses config default.
+            use_sa_autoload: When true, use SQLAlchemy reflection. If None, uses config default.
 
         Returns:
             GetParticipantsResult containing both the SQLAlchemy table and participant query results
@@ -526,7 +526,7 @@ class DwhSession:
             filters: Filter conditions to apply before sampling clusters and fetching participants
             desired_n_clusters: Number of clusters to sample
             cluster_key: Column containing cluster identifiers
-            use_sa_autoload: Whether to use SQLAlchemy reflection. If None, uses config default.
+            use_sa_autoload: When true, use SQLAlchemy reflection. If None, uses config default.
 
         Returns:
             GetParticipantsResult containing both the SQLAlchemy table and participant query results
@@ -571,7 +571,7 @@ class DwhSession:
             metric_names: The metric columns to read.
             unique_id_field: The column holding participant identifiers.
             participant_ids: The participants to read.
-            use_sa_autoload: Whether to use SQLAlchemy reflection. If None, uses config default.
+            use_sa_autoload: When true, use SQLAlchemy reflection. If None, uses config default.
 
         Returns:
             One ParticipantOutcome per participant found in the table, with a MetricValue per metric.

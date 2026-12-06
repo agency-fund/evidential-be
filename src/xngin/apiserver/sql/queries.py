@@ -36,7 +36,7 @@ def select_as_csv(
         session: SQLAlchemy session.
         select_sql: SELECT statement to wrap in a COPY ... TO STDOUT query.
         buffer_size_bytes: Approximate threshold at which buffered bytes are yielded.
-        include_header: If True, request a CSV header row from Postgres.
+        include_header: When true, request a CSV header row from Postgres.
 
     Yields:
         CSV byte chunks from the COPY stream. The final yielded chunk may be smaller than
