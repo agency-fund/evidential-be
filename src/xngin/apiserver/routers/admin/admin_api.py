@@ -23,7 +23,7 @@ from fastapi import (
 from humanize import precisedelta
 from loguru import logger
 from pydantic import BaseModel
-from sqlalchemy import delete, func, literal, select, update
+from sqlalchemy import Select, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 
@@ -55,6 +55,7 @@ from xngin.apiserver.routers.admin import admin_dependencies as adeps
 from xngin.apiserver.routers.admin.admin_api_converters import (
     api_dsn_to_settings_dwh,
     convert_api_snapshot_status_to_snapshot_status,
+    convert_feedback_to_summary,
     convert_snapshot_to_api_snapshot,
 )
 from xngin.apiserver.routers.admin.admin_api_types import (
@@ -66,6 +67,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     CreateDatasourceRequest,
     CreateDatasourceResponse,
     CreateDomainSettingsRequest,
+    CreateFeedbackRequest,
     CreateOrganizationRequest,
     CreateOrganizationResponse,
     CreateUserRequest,
@@ -75,6 +77,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     DomainSettingsSummary,
     Dsn,
     EventSummary,
+    FeedbackSummary,
     GetDatasourceResponse,
     GetExperimentForUiResponse,
     GetOrganizationResponse,
@@ -86,6 +89,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     ListApiKeysResponse,
     ListDatasourcesResponse,
     ListDomainSettingsResponse,
+    ListFeedbackResponse,
     ListOrganizationEventsResponse,
     ListOrganizationsResponse,
     ListSnapshotsResponse,
@@ -102,6 +106,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     UpdateDatasourceRequest,
     UpdateDomainSettingsRequest,
     UpdateExperimentRequest,
+    UpdateFeedbackRequest,
     UpdateOrganizationRequest,
     UpdateOrganizationWebhookRequest,
     UpdateServerSettingsRequest,
@@ -133,7 +138,7 @@ from xngin.apiserver.routers.common_api_types import (
     PreassignedFrequentistExperimentSpec,
     Relation,
 )
-from xngin.apiserver.routers.common_enums import ExperimentState, SignupMode, StopAssignmentReason
+from xngin.apiserver.routers.common_enums import ExperimentState, FeedbackTag, SignupMode, StopAssignmentReason
 from xngin.apiserver.routers.experiments import experiments_common, experiments_common_csv
 from xngin.apiserver.routers.experiments.experiments_common import (
     AbandonExperimentResult,
@@ -1037,6 +1042,160 @@ def resend_organization_event(
     )
     session.commit()
     return GENERIC_SUCCESS
+
+
+FEEDBACK_ORDERING = [
+    SortField.timestamp(column=tables.Feedback.created_at, attr="created_at", direction="desc"),
+    SortField(column=tables.Feedback.id, attr="id", direction="desc"),
+]
+
+type FeedbackResolvedFilter = Annotated[
+    bool | None,
+    Query(description="When present, returns only feedback that is resolved (true) or not resolved (false)."),
+]
+
+
+def _list_feedback(
+    session: Session,
+    stmt: Select[tuple[tables.Feedback]],
+    pagination: PaginationQuery,
+    resolved: bool | None,
+) -> ListFeedbackResponse:
+    """Applies the resolved filter and pagination to a query for feedback, and converts the results."""
+    if resolved is not None:
+        stmt = stmt.where(
+            tables.Feedback.resolved_at.is_not(None) if resolved else tables.Feedback.resolved_at.is_(None)
+        )
+    stmt = stmt.options(selectinload(tables.Feedback.user), selectinload(tables.Feedback.organization))
+    stmt = paginate(stmt, FEEDBACK_ORDERING, pagination)
+    rows = list(session.scalars(stmt))
+    rows, next_page_token = build_next_page_token(rows, pagination.page_size, FEEDBACK_ORDERING)
+    return ListFeedbackResponse(
+        items=[convert_feedback_to_summary(fb) for fb in rows],
+        next_page_token=next_page_token,
+    )
+
+
+@router.post("/organizations/{organization_id}/feedback")
+def create_feedback(
+    organization: Annotated[tables.Organization, Depends(adeps.organization)],
+    session: Annotated[Session, Depends(xngin_sync_db_session)],
+    user: Annotated[tables.User, Depends(require_user_from_token)],
+    body: Annotated[CreateFeedbackRequest, Body(...)],
+) -> FeedbackSummary:
+    """Sends feedback, or a request for help, from an organization. Any member of the organization may send feedback."""
+    feedback = tables.Feedback(
+        organization_id=organization.id,
+        user_id=user.id,
+        text=body.text,
+        tags=sorted([tag.value for tag in body.tags]),
+    )
+    session.add(feedback)
+    session.commit()
+    session.refresh(feedback)
+    return convert_feedback_to_summary(feedback)
+
+
+@router.get("/organizations/{organization_id}/feedback")
+def list_organization_feedback(
+    organization: Annotated[tables.Organization, Depends(adeps.organization)],
+    session: Annotated[Session, Depends(xngin_sync_db_session)],
+    _caller: Annotated[tables.User, Depends(adeps.privileged_caller)],
+    pagination: Annotated[PaginationQuery, Depends(pagination_query_params)],
+    resolved: FeedbackResolvedFilter = None,
+) -> ListFeedbackResponse:
+    """Lists the feedback in an organization, newest first.
+
+    Privileged users only.
+    """
+    stmt = select(tables.Feedback).where(tables.Feedback.organization_id == organization.id)
+    return _list_feedback(session, stmt, pagination, resolved)
+
+
+@router.get("/feedback")
+def list_all_feedback(
+    session: Annotated[Session, Depends(xngin_sync_db_session)],
+    _caller: Annotated[tables.User, Depends(adeps.privileged_caller)],
+    pagination: Annotated[PaginationQuery, Depends(pagination_query_params)],
+    resolved: FeedbackResolvedFilter = None,
+    organization_id: Annotated[
+        str | None,
+        Query(description="When present, returns only feedback sent from this organization."),
+    ] = None,
+    tag: Annotated[
+        FeedbackTag | None,
+        Query(description="When present, returns only feedback that has this tag."),
+    ] = None,
+    untagged: Annotated[
+        bool,
+        Query(description="When true, returns only feedback that has no tags."),
+    ] = False,
+) -> ListFeedbackResponse:
+    """Lists the feedback from all organizations, newest first.
+
+    Privileged users only.
+    """
+    if tag is not None and untagged:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Cannot specify a tag and set untagged to true at the same time.",
+        )
+    stmt = select(tables.Feedback)
+    if organization_id is not None:
+        stmt = stmt.where(tables.Feedback.organization_id == organization_id)
+    if tag is not None:
+        stmt = stmt.where(tables.Feedback.tags.contains([tag.value]))
+    if untagged:
+        stmt = stmt.where(func.cardinality(tables.Feedback.tags) == 0)
+    return _list_feedback(session, stmt, pagination, resolved)
+
+
+@router.patch(
+    "/organizations/{organization_id}/feedback/{feedback_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def update_feedback(
+    feedback: Annotated[tables.Feedback, Depends(adeps.feedback)],
+    session: Annotated[Session, Depends(xngin_sync_db_session)],
+    body: Annotated[UpdateFeedbackRequest, Body(...)],
+):
+    """Marks feedback resolved or not resolved.
+
+    Privileged users only. Resolving feedback that is already resolved keeps the original resolved time.
+    """
+    if not body.resolved:
+        feedback.resolved_at = None
+    elif feedback.resolved_at is None:
+        feedback.resolved_at = datetime.now(UTC)
+    session.commit()
+    return GENERIC_SUCCESS
+
+
+@router.delete(
+    "/organizations/{organization_id}/feedback/{feedback_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_feedback(
+    feedback_id: str,
+    organization: Annotated[tables.Organization, Depends(adeps.organization)],
+    session: Annotated[Session, Depends(xngin_sync_db_session)],
+    _caller: Annotated[tables.User, Depends(adeps.privileged_caller)],
+    allow_missing: Annotated[
+        bool,
+        Query(description="If true, return a 204 even if the resource does not exist."),
+    ] = False,
+):
+    """Deletes feedback.
+
+    Privileged users only.
+    """
+    resource_query = select(tables.Feedback).where(
+        tables.Feedback.organization_id == organization.id,
+        tables.Feedback.id == feedback_id,
+    )
+    response = handle_delete(session, allow_missing, select(literal(True)), resource_query)
+    session.commit()
+    return response
 
 
 @router.post("/organizations/{organization_id}/members", status_code=status.HTTP_204_NO_CONTENT)
