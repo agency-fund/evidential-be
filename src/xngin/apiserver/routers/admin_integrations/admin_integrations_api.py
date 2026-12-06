@@ -271,7 +271,8 @@ def get_organization_turn_connection(
     organization: Annotated[tables.Organization, Depends(adeps.organization)],
     session: Annotated[Session, Depends(xngin_sync_db_session)],
     allow_missing: Annotated[
-        bool, Query(description="If true, return a 200 with default/empty field values if the resource does not exist.")
+        bool,
+        Query(description=("When true, return a 200 with default/empty field values if the resource does not exist.")),
     ] = False,
 ) -> GetTurnConnectionResponse:
     """Returns a preview of the organization's configured Turn.io API token.
@@ -302,7 +303,8 @@ def regenerate_turn_webhook_token(
     organization: Annotated[tables.Organization, Depends(adeps.organization)],
     session: Annotated[Session, Depends(xngin_sync_db_session)],
     allow_missing: Annotated[
-        bool, Query(description="If true, return a 200 with default/empty field values if the resource does not exist.")
+        bool,
+        Query(description=("When true, return a 200 with default/empty field values if the resource does not exist.")),
     ] = False,
 ) -> AddWebhookToOrganizationResponse:
     """Regenerates the auth token for the organization's turn.journeys_changed webhook.
@@ -339,7 +341,7 @@ def delete_turn_connection_from_organization(
     user: Annotated[tables.User, Depends(require_user_from_token)],
     allow_missing: Annotated[
         bool,
-        Query(description="If true, return a 204 even if the resource does not exist."),
+        Query(description="When true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
     """Removes an organization's Turn.io connection."""
@@ -502,7 +504,7 @@ def delete_turn_arm_journey_mapping(
     user: Annotated[tables.User, Depends(require_user_from_token)],
     allow_missing: Annotated[
         bool,
-        Query(description="If true, return a 204 even if the resource does not exist."),
+        Query(description="When true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
     """Deletes the mapping from each arm ID of the experiment to a Turn.io Journey ID, if it exists."""

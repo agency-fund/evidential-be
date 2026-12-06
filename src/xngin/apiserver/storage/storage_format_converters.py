@@ -361,6 +361,7 @@ class ExperimentStorageConverter:
                 "enable_autofail": self.experiment.enable_autofail,
                 "autofail_window": self.experiment.autofail_window,
                 "autofail_outcome_value": self.experiment.autofail_outcome_value,
+                "update_frequency_hours": self.experiment.update_frequency_hours,
                 "contexts": contexts,
             })
         raise ValueError(f"Unsupported experiment type: {self.experiment.experiment_type}")
@@ -523,6 +524,7 @@ class ExperimentStorageConverter:
                 experiment.enable_autofail = design_spec.enable_autofail
                 experiment.autofail_window = design_spec.autofail_window
                 experiment.autofail_outcome_value = design_spec.autofail_outcome_value
+                experiment.update_frequency_hours = design_spec.update_frequency_hours
 
                 arm_weights = design_spec.get_validated_arm_weights()
                 if arm_weights:
@@ -562,3 +564,20 @@ class ExperimentStorageConverter:
                 return cls(experiment)
             case _:
                 assert_never(design_spec)
+
+
+def to_arm_bandit(arm: tables.Arm) -> capi.ArmBandit:
+    """Convert a stored arm to its API representation."""
+    return capi.ArmBandit(
+        arm_id=arm.id,
+        arm_name=arm.name,
+        arm_description=arm.description,
+        alpha_init=arm.alpha_init,
+        beta_init=arm.beta_init,
+        alpha=arm.alpha,
+        beta=arm.beta,
+        mu_init=arm.mu_init,
+        sigma_init=arm.sigma_init,
+        mu=arm.mu,
+        covariance=arm.covariance,
+    )
