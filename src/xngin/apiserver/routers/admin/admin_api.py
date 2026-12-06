@@ -648,7 +648,7 @@ def delete_domain_settings(
     user: Annotated[tables.User, Depends(adeps.privileged_caller)],
     allow_missing: Annotated[
         bool,
-        Query(description="If true, return a 204 even if the resource does not exist."),
+        Query(description="When true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
     """Deletes the settings for an email address domain.
@@ -737,7 +737,7 @@ def delete_snapshot(
     snapshot_id: Annotated[str, Path()],
     allow_missing: Annotated[
         bool,
-        Query(description="If true, return a 204 even if the resource does not exist."),
+        Query(description="When true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
     """Deletes a snapshot."""
@@ -956,7 +956,7 @@ def delete_webhook_from_organization(
     user: Annotated[tables.User, Depends(require_user_from_token)],
     allow_missing: Annotated[
         bool,
-        Query(description="If true, return a 204 even if the resource does not exist."),
+        Query(description="When true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
     """Removes a Webhook from an organization."""
@@ -1069,7 +1069,7 @@ def remove_member_from_organization(
     user: Annotated[tables.User, Depends(require_user_from_token)],
     allow_missing: Annotated[
         bool,
-        Query(description="If true, return a 204 even if the resource does not exist."),
+        Query(description="When true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
     """Removes a member from an organization.
@@ -1375,7 +1375,7 @@ def delete_datasource(
     datasource_id: Annotated[str, Path(...)],
     allow_missing: Annotated[
         bool,
-        Query(description="If true, return a 204 even if the resource does not exist."),
+        Query(description="When true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
     """Deletes a datasource.
@@ -1443,7 +1443,7 @@ def delete_api_key(
     api_key_id: Annotated[str, Path(...)],
     allow_missing: Annotated[
         bool,
-        Query(description="If true, return a 204 even if the resource does not exist."),
+        Query(description="When true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
     """Deletes the specified API key."""
@@ -1469,7 +1469,7 @@ def create_experiment(
     body: CreateExperimentRequest,
     stratify_on_metrics: Annotated[
         bool,
-        Query(description="Whether to also stratify on metrics during assignment."),
+        Query(description="When true, also stratify on metrics during assignment."),
     ] = True,
     random_state: Annotated[
         int | None,
@@ -1701,7 +1701,7 @@ def delete_experiment(
     user: Annotated[tables.User, Depends(require_user_from_token)],
     allow_missing: Annotated[
         bool,
-        Query(description="If true, return a 204 even if the resource does not exist."),
+        Query(description="When true, return a 204 even if the resource does not exist."),
     ] = False,
 ):
     """Deletes the experiment with the specified ID."""

@@ -17,6 +17,7 @@ from fastapi import (
     FastAPI,
     Query,
     Response,
+    status,
 )
 from fastapi.responses import StreamingResponse
 from loguru import logger
@@ -40,7 +41,6 @@ from xngin.apiserver.routers.common_api_types import (
     ListExperimentsResponse,
     OnlineAssignmentWithFiltersRequest,
     UpdateBanditArmOutcomeRequest,
-    UpdateBanditArmsResponse,
 )
 from xngin.apiserver.routers.experiments import experiments_common, experiments_common_csv
 from xngin.apiserver.routers.experiments import experiments_dependencies as edeps
@@ -57,8 +57,9 @@ from xngin.apiserver.routers.experiments.experiments_common_csv import (
 )
 from xngin.apiserver.settings import Datasource
 from xngin.apiserver.sqla import tables
-from xngin.apiserver.storage.storage_format_converters import ExperimentStorageConverter
+from xngin.apiserver.storage.storage_format_converters import ExperimentStorageConverter, to_arm_bandit
 
+GENERIC_SUCCESS = Response(status_code=status.HTTP_204_NO_CONTENT)
 JSON_STREAM_ROWS_PER_YIELD = 1_000
 
 
@@ -396,7 +397,7 @@ def get_assignment_cmab(
     The endpoint returns a 422 error if a prerequisite is not met.
     """,
 )
-def record_bandit_participant_outcome(
+def update_bandit_arm_with_participant_outcome(
     participant_id: str,
     body: Annotated[UpdateBanditArmOutcomeRequest, Body()],
     experiment: Annotated[tables.Experiment, Depends(edeps.experiment_with_datasource_and_fields)],
@@ -418,18 +419,19 @@ def record_bandit_participant_outcome(
     session.commit()
 
     arm = next(arm for arm in experiment.arms if arm.id == arm_id)
-    return _to_arm_bandit(arm)
+    return to_arm_bandit(arm)
 
 
 @router.post(
     "/experiments/{experiment_id}/arms/update",
+    status_code=status.HTTP_204_NO_CONTENT,
     summary="Update a bandit experiment's arms from newly recorded outcomes.",
     description="""
-    Updates every arm's parameters with the outcomes recorded since the arm was last updated, and
-    returns the updated arms. Each outcome is applied to an arm exactly once.
+    Updates every arm's parameters with the outcomes recorded since the arm was last updated.
+    Each outcome is applied to an arm exactly once.
 
-    Evidential already does this on the schedule set by the experiment's `update_frequency_hours`.
-    Call this to apply recently recorded outcomes right away. It is safe to call repeatedly: an
+    Evidential updates arms per the experiment's `update_frequency_hours` setting.
+    Call this to request we apply updates as soon as possible. It is safe to call repeatedly: an
     update with no new outcomes leaves the arms unchanged.
 
     Set `update_from_initial_prior=true` to instead rebuild every arm from its initial prior using all
@@ -437,6 +439,7 @@ def record_bandit_participant_outcome(
 
     Applies only to MAB and CMAB experiments. The endpoint returns a 422 error for other experiment
     types.
+    Returns a 204 No Content response on success. To get the updated arms, call `GET experiments/{experiment_id}`
     """,
 )
 def update_bandit_arms(
@@ -446,33 +449,16 @@ def update_bandit_arms(
         bool,
         Query(
             description=(
-                "Rebuild every arm from its initial prior using all recorded outcomes, instead of applying only "
-                "the outcomes recorded since the last update."
+                "When true, rebuild every arm from its initial prior using all recorded outcomes, "
+                "instead of applying only the outcomes recorded since the last update."
             )
         ),
     ] = False,
-) -> UpdateBanditArmsResponse:
+):
     if not ExperimentsType(experiment.experiment_type).is_bandit():
         raise LateValidationError("Only bandit experiments have arms to update.")
 
     update_bandit_arms_impl(session, experiment, update_from_initial_prior=update_from_initial_prior)
     session.commit()
 
-    return UpdateBanditArmsResponse(arms=[_to_arm_bandit(arm) for arm in experiment.arms])
-
-
-def _to_arm_bandit(arm: tables.Arm) -> ArmBandit:
-    """Convert a stored arm to its API representation."""
-    return ArmBandit(
-        arm_id=arm.id,
-        arm_name=arm.name,
-        arm_description=arm.description,
-        alpha_init=arm.alpha_init,
-        beta_init=arm.beta_init,
-        alpha=arm.alpha,
-        beta=arm.beta,
-        mu_init=arm.mu_init,
-        sigma_init=arm.sigma_init,
-        mu=arm.mu,
-        covariance=arm.covariance,
-    )
+    return GENERIC_SUCCESS

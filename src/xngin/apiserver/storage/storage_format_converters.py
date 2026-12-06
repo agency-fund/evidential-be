@@ -564,3 +564,20 @@ class ExperimentStorageConverter:
                 return cls(experiment)
             case _:
                 assert_never(design_spec)
+
+
+def to_arm_bandit(arm: tables.Arm) -> capi.ArmBandit:
+    """Convert a stored arm to its API representation."""
+    return capi.ArmBandit(
+        arm_id=arm.id,
+        arm_name=arm.name,
+        arm_description=arm.description,
+        alpha_init=arm.alpha_init,
+        beta_init=arm.beta_init,
+        alpha=arm.alpha,
+        beta=arm.beta,
+        mu_init=arm.mu_init,
+        sigma_init=arm.sigma_init,
+        mu=arm.mu,
+        covariance=arm.covariance,
+    )

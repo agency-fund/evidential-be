@@ -64,3 +64,6 @@ MIN_TIME_UNTIL_NEW_END_DATE = timedelta(hours=6)
 
 # Turn.io related limits
 TURN_REQUEST_TIMEOUT_SECONDS = 10
+
+# Default number of hours between bandit updates if not specified.
+DEFAULT_UPDATE_FREQUENCY_HOURS = 4

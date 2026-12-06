@@ -31,7 +31,7 @@ def _sample_beta_binomial(
     alphas: alpha parameter of Beta distribution for each arm
     betas: beta parameter of Beta distribution for each arm
     random_state: Seed for the random number generator. None for true randomness.
-    use_top_two: Whether to use Top-Two selection.
+    use_top_two: When true, use Top-Two selection.
     """
     rng = np.random.default_rng(random_state)
     samples = rng.beta(alphas, betas)
@@ -64,7 +64,7 @@ def _sample_normal(
     context: context vector of shape (1, d), or None for a non-contextual bandit
     link_function: link function for the context
     random_state: Seed for the random number generator. None for true randomness.
-    use_top_two: Whether to use Top-Two selection.
+    use_top_two: When true, use Top-Two selection.
     """
 
     rng = np.random.default_rng(random_state)

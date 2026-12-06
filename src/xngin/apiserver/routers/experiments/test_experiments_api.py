@@ -1,4 +1,5 @@
 import csv
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from io import StringIO
@@ -9,6 +10,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import update
 
 from xngin.apiserver.exceptionhandlers import XHTTPValidationError
+from xngin.apiserver.limits import DEFAULT_UPDATE_FREQUENCY_HOURS
 from xngin.apiserver.routers.admin.admin_api_types import UpdateExperimentRequest
 from xngin.apiserver.routers.common_api_types import (
     AnyBanditDesignSpec,
@@ -554,7 +556,7 @@ def test_get_experiment_assignments_streams_bandit_assignments(
     assert first_assignment is not None
     assert second_assignment is not None
 
-    eclient.record_bandit_participant_outcome(
+    eclient.update_bandit_arm_with_participant_outcome(
         api_key=testing_datasource.key,
         body=UpdateBanditArmOutcomeRequest(outcome=1.5),
         experiment_id=experiment.experiment_id,
@@ -642,7 +644,7 @@ def test_get_experiment_assignments_streams_cmab_context_values(
     ).data.assignment
 
     # One participant has an outcome
-    eclient.record_bandit_participant_outcome(
+    eclient.update_bandit_arm_with_participant_outcome(
         api_key=testing_datasource.key,
         body=UpdateBanditArmOutcomeRequest(outcome=1.5),
         experiment_id=experiment.experiment_id,
@@ -1242,7 +1244,7 @@ def test_get_assignment_bandit_cache_headers(
     assert "Cache-Control" not in response.response.headers
 
     # Record outcome
-    _ = eclient.record_bandit_participant_outcome(
+    _ = eclient.update_bandit_arm_with_participant_outcome(
         api_key=testing_datasource.key,
         body=UpdateBanditArmOutcomeRequest(outcome=1.0),
         experiment_id=experiment.experiment_id,
@@ -1404,7 +1406,7 @@ def test_record_bandit_outcome(
     assert assignment is not None
 
     # Recording the outcome returns the arm as it was: the outcome takes effect at the next arm update.
-    recorded_arm = eclient.record_bandit_participant_outcome(
+    recorded_arm = eclient.update_bandit_arm_with_participant_outcome(
         api_key=testing_datasource.key,
         body=UpdateBanditArmOutcomeRequest(outcome=1.0),
         experiment_id=experiment_id,
@@ -1412,7 +1414,7 @@ def test_record_bandit_outcome(
     ).data
     assert recorded_arm == initial_arms[assignment.arm_id]
 
-    updated_arms = eclient.update_bandit_arms(api_key=testing_datasource.key, experiment_id=experiment_id).data.arms
+    updated_arms = update_and_get_bandit_arms(eclient, testing_datasource.key, experiment_id)
     updated_arm = next(arm for arm in updated_arms if arm.arm_id == assignment.arm_id)
 
     updated_design_spec = aclient.get_experiment_for_ui(
@@ -1506,7 +1508,7 @@ def test_record_bandit_outcome(
     assert stored_arm == updated_arm
 
     with pytest.raises(ExperimentsAPIClientNotDefaultStatusError) as exc:
-        eclient.record_bandit_participant_outcome(
+        eclient.update_bandit_arm_with_participant_outcome(
             api_key=testing_datasource.key,
             body=UpdateBanditArmOutcomeRequest(outcome=1.0),
             experiment_id=experiment_id,
@@ -1515,7 +1517,7 @@ def test_record_bandit_outcome(
     assert exc.value.result.status == HTTPStatus.UNPROCESSABLE_CONTENT
 
     with pytest.raises(ExperimentsAPIClientNotDefaultStatusError) as exc:
-        eclient.record_bandit_participant_outcome(
+        eclient.update_bandit_arm_with_participant_outcome(
             api_key=testing_datasource.key,
             body=UpdateBanditArmOutcomeRequest(outcome=1.0),
             experiment_id=experiment_id,
@@ -1544,7 +1546,7 @@ def test_record_bandit_outcome_with_freq_experiments_returns_422(
     assert assignment is not None
 
     with pytest.raises(ExperimentsAPIClientNotDefaultStatusError) as exc:
-        eclient.record_bandit_participant_outcome(
+        eclient.update_bandit_arm_with_participant_outcome(
             api_key=testing_datasource.key,
             body=UpdateBanditArmOutcomeRequest(outcome=42.7),
             experiment_id=experiment.experiment_id,
@@ -1579,11 +1581,21 @@ def make_mab_design_spec(**kwargs) -> MABExperimentSpec:
     return MABExperimentSpec(**fields)
 
 
-@pytest.mark.parametrize(("requested", "stored"), [(None, 24), (6, 6)])
+def update_and_get_bandit_arms(
+    eclient: ExperimentsAPIClient, api_key: str, experiment_id: str, **kwargs
+) -> Sequence[ArmBandit]:
+    """Update a bandit's arms, then read them back (the update endpoint returns 204 with no body)."""
+    eclient.update_bandit_arms(api_key=api_key, experiment_id=experiment_id, **kwargs)
+    design_spec = eclient.get_experiment(api_key=api_key, experiment_id=experiment_id).data.design_spec
+    assert isinstance(design_spec, MABExperimentSpec | CMABExperimentSpec)
+    return design_spec.arms
+
+
+@pytest.mark.parametrize(("requested", "stored"), [(None, DEFAULT_UPDATE_FREQUENCY_HOURS), (6, 6)])
 def test_update_frequency_hours_round_trips_through_the_design_spec(
     testing_datasource, aclient: AdminAPIClient, requested: int | None, stored: int
 ):
-    """The schedule a bandit is created with (24 hours if omitted) is what the API reads back."""
+    """The schedule a bandit is created with (the default if omitted) is what the API reads back."""
 
     overrides = {} if requested is None else {"update_frequency_hours": requested}
     design_spec = make_mab_design_spec(**overrides)
@@ -1636,7 +1648,7 @@ def test_normal_prior_binary_reward_fits_each_outcome_exactly_once(
         participant_id="1",
     ).data.assignment
     assert assignment is not None
-    eclient.record_bandit_participant_outcome(
+    eclient.update_bandit_arm_with_participant_outcome(
         api_key=testing_datasource.key,
         body=UpdateBanditArmOutcomeRequest(outcome=1.0),
         experiment_id=experiment_id,
@@ -1644,7 +1656,7 @@ def test_normal_prior_binary_reward_fits_each_outcome_exactly_once(
     )
     # Updating twice must not count the outcome twice.
     for _ in range(2):
-        updated_arms = eclient.update_bandit_arms(api_key=testing_datasource.key, experiment_id=experiment_id).data.arms
+        updated_arms = update_and_get_bandit_arms(eclient, testing_datasource.key, experiment_id)
     updated_arm = next(arm for arm in updated_arms if arm.arm_id == assignment.arm_id)
 
     expected = update_arm(
@@ -1702,11 +1714,11 @@ def test_beta_prior_binary_reward_uses_outcome_in_order_exactly_once(
     )
 
     def update_control_arm() -> ArmBandit:
-        arms = eclient.update_bandit_arms(api_key=testing_datasource.key, experiment_id=experiment_id).data.arms
+        arms = update_and_get_bandit_arms(eclient, testing_datasource.key, experiment_id)
         return next(arm for arm in arms if arm.arm_name == "control")
 
     # Record the outcome for participant 1 before 2
-    eclient.record_bandit_participant_outcome(
+    eclient.update_bandit_arm_with_participant_outcome(
         api_key=testing_datasource.key,
         body=UpdateBanditArmOutcomeRequest(outcome=1.0),
         experiment_id=experiment_id,
@@ -1716,7 +1728,7 @@ def test_beta_prior_binary_reward_uses_outcome_in_order_exactly_once(
     assert updated_arm.alpha == initial_alpha + 101
     assert updated_arm.beta == initial_beta
 
-    eclient.record_bandit_participant_outcome(
+    eclient.update_bandit_arm_with_participant_outcome(
         api_key=testing_datasource.key,
         body=UpdateBanditArmOutcomeRequest(outcome=0.0),
         experiment_id=experiment_id,
@@ -1742,7 +1754,7 @@ def test_update_bandit_arms_from_initial_prior_rebuilds_the_arms(
         api_key=testing_datasource.key, experiment_id=experiment.id, participant_id="1"
     ).data.assignment
     assert assignment is not None
-    eclient.record_bandit_participant_outcome(
+    eclient.update_bandit_arm_with_participant_outcome(
         api_key=testing_datasource.key,
         body=UpdateBanditArmOutcomeRequest(outcome=1.0),
         experiment_id=experiment.id,
@@ -1755,12 +1767,13 @@ def test_update_bandit_arms_from_initial_prior_rebuilds_the_arms(
     xngin_session.commit()
 
     def assigned_arm(update_from_initial_prior: bool = False) -> ArmBandit:
-        """Call the arm update endpoint and return the assigned arm from its response."""
-        arms = eclient.update_bandit_arms(
-            api_key=testing_datasource.key,
-            experiment_id=experiment.id,
+        """Call the arm update endpoint and return the assigned arm as stored afterwards."""
+        arms = update_and_get_bandit_arms(
+            eclient,
+            testing_datasource.key,
+            experiment.id,
             update_from_initial_prior=update_from_initial_prior,
-        ).data.arms
+        )
         return next(arm for arm in arms if arm.arm_id == assignment.arm_id)
 
     # A plain update has no new outcomes to apply, so it leaves the corrupted parameters alone.

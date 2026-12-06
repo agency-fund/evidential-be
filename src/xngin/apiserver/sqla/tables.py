@@ -514,6 +514,7 @@ class Experiment(Base):
     enable_autofail: Mapped[bool] = mapped_column(server_default=sqlalchemy.sql.false())
     autofail_window: Mapped[int] = mapped_column(server_default="24")
     autofail_outcome_value: Mapped[float] = mapped_column(server_default="0.0")
+    # Keep None for the update frequency (and let the system use a default). Required for backward compatibility.
     update_frequency_hours: Mapped[int | None] = mapped_column()
 
     # Frequentist config params

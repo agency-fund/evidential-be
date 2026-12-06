@@ -44,7 +44,6 @@ from xngin.apiserver.routers.common_api_types import (
     ListExperimentsResponse,
     OnlineAssignmentWithFiltersRequest,
     UpdateBanditArmOutcomeRequest,
-    UpdateBanditArmsResponse,
 )
 
 if TYPE_CHECKING:
@@ -962,7 +961,7 @@ class ExperimentsAPIClient:
         )
 
     @overload
-    def record_bandit_participant_outcome(
+    def update_bandit_arm_with_participant_outcome(
         self,
         *,
         body: UpdateBanditArmOutcomeRequest,
@@ -973,7 +972,7 @@ class ExperimentsAPIClient:
         client_exts: ExperimentsAPIClientExtensions | None = None,
     ) -> ExperimentsAPIClientResult[Literal[HTTPStatus.OK], ArmBandit]: ...
     @overload
-    def record_bandit_participant_outcome(
+    def update_bandit_arm_with_participant_outcome(
         self,
         *,
         body: UpdateBanditArmOutcomeRequest,
@@ -989,7 +988,7 @@ class ExperimentsAPIClient:
         | ExperimentsAPIClientResult[Literal[HTTPStatus.NOT_FOUND], dict]
         | ExperimentsAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], ExperimentsAPIClientHTTPValidationError]
     ): ...
-    def record_bandit_participant_outcome(
+    def update_bandit_arm_with_participant_outcome(
         self,
         *,
         body: UpdateBanditArmOutcomeRequest,
@@ -1050,7 +1049,7 @@ class ExperimentsAPIClient:
         update_from_initial_prior: bool = EXPERIMENTS_API_CLIENT_NOT_REQUIRED,
         raise_if_not_default_status: Literal[True] = True,
         client_exts: ExperimentsAPIClientExtensions | None = None,
-    ) -> ExperimentsAPIClientResult[Literal[HTTPStatus.OK], UpdateBanditArmsResponse]: ...
+    ) -> ExperimentsAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]: ...
     @overload
     def update_bandit_arms(
         self,
@@ -1061,7 +1060,7 @@ class ExperimentsAPIClient:
         raise_if_not_default_status: Literal[False],
         client_exts: ExperimentsAPIClientExtensions | None = None,
     ) -> (
-        ExperimentsAPIClientResult[Literal[HTTPStatus.OK], UpdateBanditArmsResponse]
+        ExperimentsAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
         | ExperimentsAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], dict]
         | ExperimentsAPIClientResult[Literal[HTTPStatus.FORBIDDEN], dict]
         | ExperimentsAPIClientResult[Literal[HTTPStatus.NOT_FOUND], dict]
@@ -1076,7 +1075,7 @@ class ExperimentsAPIClient:
         raise_if_not_default_status: bool = True,
         client_exts: ExperimentsAPIClientExtensions | None = None,
     ) -> (
-        ExperimentsAPIClientResult[Literal[HTTPStatus.OK], UpdateBanditArmsResponse]
+        ExperimentsAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
         | ExperimentsAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], dict]
         | ExperimentsAPIClientResult[Literal[HTTPStatus.FORBIDDEN], dict]
         | ExperimentsAPIClientResult[Literal[HTTPStatus.NOT_FOUND], dict]
@@ -1084,7 +1083,7 @@ class ExperimentsAPIClient:
     ):
         return cast(
             (
-                ExperimentsAPIClientResult[Literal[HTTPStatus.OK], UpdateBanditArmsResponse]
+                ExperimentsAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
                 | ExperimentsAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], dict]
                 | ExperimentsAPIClientResult[Literal[HTTPStatus.FORBIDDEN], dict]
                 | ExperimentsAPIClientResult[Literal[HTTPStatus.NOT_FOUND], dict]
@@ -1095,9 +1094,9 @@ class ExperimentsAPIClient:
             self._route_handler(
                 path="/v1/experiments/{experiment_id}/arms/update",
                 method=HTTPMethod.POST,
-                default_status=HTTPStatus.OK,
+                default_status=HTTPStatus.NO_CONTENT,
                 models={
-                    HTTPStatus.OK: UpdateBanditArmsResponse,
+                    HTTPStatus.NO_CONTENT: Any,
                     HTTPStatus.BAD_REQUEST: dict,
                     HTTPStatus.FORBIDDEN: dict,
                     HTTPStatus.NOT_FOUND: dict,
