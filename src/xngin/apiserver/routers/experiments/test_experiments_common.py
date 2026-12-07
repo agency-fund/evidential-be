@@ -2557,20 +2557,20 @@ async def test_get_experiment_assignments_as_csv_impl_prefixes_strata_named_like
 
     header, row = await export_assignments_csv(xngin_session, experiment)
 
-    assert header == [*FREQ_CSV_COLUMNS, f"strata.{stratum_name}"]
+    assert header == [*FREQ_CSV_COLUMNS, f"strata_{stratum_name}"]
     assert row[-1] == "0"
 
 
-async def test_get_experiment_assignments_as_csv_impl_prefixes_until_no_stratum_has_the_header(
+async def test_get_experiment_assignments_as_csv_impl_suffixes_prefixed_header_that_a_stratum_has(
     xngin_session, testing_datasource
 ):
     experiment = make_experiment_with_renamed_strata(
-        xngin_session, testing_datasource.ds, ["participant_id", "strata.participant_id"]
+        xngin_session, testing_datasource.ds, ["participant_id", "strata_participant_id"]
     )
 
     header, row = await export_assignments_csv(xngin_session, experiment)
 
-    assert header == [*FREQ_CSV_COLUMNS, "strata.strata.participant_id", "strata.participant_id"]
+    assert header == [*FREQ_CSV_COLUMNS, "strata_participant_id_1", "strata_participant_id"]
     assert row[-2:] == ["0", "1"]
 
 

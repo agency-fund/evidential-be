@@ -96,19 +96,21 @@ def _build_freq_experiment_assignments_select_query(
 
 
 def _strata_csv_headers(strata_names: list[str], fixed_columns: list[str]) -> list[str]:
-    """Each stratum's header: its name, or, if one of fixed_columns has that name, the name prefixed with "strata."
+    """Each stratum's header: its name, or, if one of fixed_columns has that name, the name prefixed with "strata_".
 
-    The prefix repeats until no column or other stratum has the header, so that "participant_id" beside a stratum named
-    "strata.participant_id" becomes "strata.strata.participant_id".
+    If the prefixed header is also another stratum's name, a counting suffix makes it unique, so that "participant_id"
+    beside a stratum named "strata_participant_id" becomes "strata_participant_id_1".
     """
     taken = {*fixed_columns, *strata_names}
     headers = []
-    for strata_name in strata_names:
-        header = strata_name
-        if strata_name in fixed_columns:
-            header = f"strata.{strata_name}"
+    for name in strata_names:
+        header = name
+        if name in fixed_columns:
+            header = f"strata_{name}"
+            suffix = 0
             while header in taken:
-                header = f"strata.{header}"
+                suffix += 1
+                header = f"strata_{name}_{suffix}"
             taken.add(header)
         headers.append(header)
     return headers
