@@ -14,9 +14,11 @@ from xngin.apiserver.limits import (
     MAX_LENGTH_OF_DESCRIPTION_VALUE,
     MAX_LENGTH_OF_DOMAIN_VALUE,
     MAX_LENGTH_OF_EMAIL_VALUE,
+    MAX_LENGTH_OF_FEEDBACK_TEXT,
     MAX_LENGTH_OF_ID_VALUE,
     MAX_LENGTH_OF_NAME_VALUE,
     MAX_LENGTH_OF_URL_VALUE,
+    MAX_NUMBER_OF_FEEDBACK_TAGS,
     MIN_TIME_UNTIL_NEW_END_DATE,
 )
 from xngin.apiserver.routers.auth.signup_policy import normalize_domain
@@ -29,7 +31,12 @@ from xngin.apiserver.routers.common_api_types import (
     Impact,
     PaginatedResponse,
 )
-from xngin.apiserver.routers.common_enums import DataType, SignupMode, SnapshotStatus
+from xngin.apiserver.routers.common_enums import (
+    DataType,
+    FeedbackTag,
+    SignupMode,
+    SnapshotStatus,
+)
 
 
 def validate_webhook_url(url: str) -> str:
@@ -685,3 +692,61 @@ class DeleteExperimentDataRequest(AdminApiBaseModel):
 
     assignments: Annotated[bool | None, Field(description="Delete related participant assignments.")] = None
     snapshots: Annotated[bool | None, Field(description="Delete related snapshots.")] = None
+
+
+class CreateFeedbackRequest(AdminApiBaseModel):
+    text: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=MAX_LENGTH_OF_FEEDBACK_TEXT,
+            description="The feedback or question.",
+        ),
+    ]
+    tags: Annotated[
+        list[FeedbackTag],
+        Field(
+            max_length=MAX_NUMBER_OF_FEEDBACK_TAGS,
+            description="The areas of Evidential the feedback is about. Repeated tags are removed.",
+        ),
+    ] = []
+
+    @field_validator("text")
+    @classmethod
+    def normalize_text(cls, v: str) -> str:
+        """Strips surrounding whitespace and rejects text that is only whitespace."""
+        v = v.strip()
+        if not v:
+            raise ValueError("Feedback text must not be empty.")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def dedupe_tags(cls, v: list[FeedbackTag]) -> list[FeedbackTag]:
+        """Removes repeated tags, keeping the first occurrence of each."""
+        return list(dict.fromkeys(v))
+
+
+class UpdateFeedbackRequest(AdminApiBaseModel):
+    resolved: Annotated[bool, Field(description="Marks the feedback resolved (true) or not resolved (false).")]
+
+
+class FeedbackSummary(AdminApiBaseModel):
+    id: Annotated[str, Field(description="The unique ID of the feedback.")]
+    organization_id: Annotated[str, Field(description="The organization the feedback was sent from.")]
+    organization_name: Annotated[str, Field(description="The name of the organization the feedback was sent from.")]
+    created_at: Annotated[datetime, Field(description="When the feedback was sent.")]
+    updated_at: Annotated[datetime, Field(description="When the feedback was last changed.")]
+    text: Annotated[str, Field(description="The feedback or question.")]
+    tags: Annotated[list[FeedbackTag], Field(description="The areas of Evidential the feedback is about.")]
+    resolved: Annotated[bool, Field(description="Whether the feedback has been marked resolved.")]
+    resolved_at: Annotated[datetime | None, Field(description="When the feedback was marked resolved.")]
+    author_email: Annotated[
+        str | None,
+        Field(description="The author's email address. Null when the author's user account has been deleted."),
+    ]
+    author_deleted: Annotated[bool, Field(description="True when the author's user account has been deleted.")]
+
+
+class ListFeedbackResponse(PaginatedResponse, AdminApiBaseModel):
+    items: Annotated[list[FeedbackSummary], Field(description="The page of feedback, newest first.")]

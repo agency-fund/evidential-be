@@ -1039,3 +1039,79 @@ class ExperimentsAPIClient:
                 client_exts=client_exts,
             ),
         )
+
+    @overload
+    def update_bandit_arms(
+        self,
+        *,
+        experiment_id: str,
+        api_key: str = EXPERIMENTS_API_CLIENT_NOT_REQUIRED,
+        update_from_initial_prior: bool = EXPERIMENTS_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[True] = True,
+        client_exts: ExperimentsAPIClientExtensions | None = None,
+    ) -> ExperimentsAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]: ...
+    @overload
+    def update_bandit_arms(
+        self,
+        *,
+        experiment_id: str,
+        api_key: str = EXPERIMENTS_API_CLIENT_NOT_REQUIRED,
+        update_from_initial_prior: bool = EXPERIMENTS_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[False],
+        client_exts: ExperimentsAPIClientExtensions | None = None,
+    ) -> (
+        ExperimentsAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
+        | ExperimentsAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], dict]
+        | ExperimentsAPIClientResult[Literal[HTTPStatus.FORBIDDEN], dict]
+        | ExperimentsAPIClientResult[Literal[HTTPStatus.NOT_FOUND], dict]
+        | ExperimentsAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], ExperimentsAPIClientHTTPValidationError]
+    ): ...
+    def update_bandit_arms(
+        self,
+        *,
+        experiment_id: str,
+        api_key: str = EXPERIMENTS_API_CLIENT_NOT_REQUIRED,
+        update_from_initial_prior: bool = EXPERIMENTS_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: bool = True,
+        client_exts: ExperimentsAPIClientExtensions | None = None,
+    ) -> (
+        ExperimentsAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
+        | ExperimentsAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], dict]
+        | ExperimentsAPIClientResult[Literal[HTTPStatus.FORBIDDEN], dict]
+        | ExperimentsAPIClientResult[Literal[HTTPStatus.NOT_FOUND], dict]
+        | ExperimentsAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], ExperimentsAPIClientHTTPValidationError]
+    ):
+        return cast(
+            (
+                ExperimentsAPIClientResult[Literal[HTTPStatus.NO_CONTENT], Any]
+                | ExperimentsAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], dict]
+                | ExperimentsAPIClientResult[Literal[HTTPStatus.FORBIDDEN], dict]
+                | ExperimentsAPIClientResult[Literal[HTTPStatus.NOT_FOUND], dict]
+                | ExperimentsAPIClientResult[
+                    Literal[HTTPStatus.UNPROCESSABLE_CONTENT], ExperimentsAPIClientHTTPValidationError
+                ]
+            ),
+            self._route_handler(
+                path="/v1/experiments/{experiment_id}/arms/update",
+                method=HTTPMethod.POST,
+                default_status=HTTPStatus.NO_CONTENT,
+                models={
+                    HTTPStatus.NO_CONTENT: Any,
+                    HTTPStatus.BAD_REQUEST: dict,
+                    HTTPStatus.FORBIDDEN: dict,
+                    HTTPStatus.NOT_FOUND: dict,
+                    HTTPStatus.UNPROCESSABLE_CONTENT: ExperimentsAPIClientHTTPValidationError,
+                },
+                path_params={
+                    "experiment_id": experiment_id,
+                },
+                query_params={
+                    "update_from_initial_prior": update_from_initial_prior,
+                },
+                security_params=(
+                    ExperimentsAPIClientSecurityParam(kind="api_key_header", name="X-API-Key", value=api_key),
+                ),
+                raise_if_not_default_status=raise_if_not_default_status,
+                client_exts=client_exts,
+            ),
+        )

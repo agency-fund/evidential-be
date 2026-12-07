@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeEngine
 
+from xngin.apiserver.limits import MAX_LENGTH_OF_FEEDBACK_TEXT
 from xngin.apiserver.settings import DatasourceConfig, EncryptedDsn
 from xngin.events import EventDataTypes
 from xngin.xsecrets import secretservice
@@ -34,6 +35,7 @@ domain_settings_id_factory = unique_id_factory("d")
 event_id_factory = unique_id_factory("evt")
 experiment_id_factory = unique_id_factory("exp")
 experiment_filter_id_factory = unique_id_factory("eflt")
+feedback_id_factory = unique_id_factory("fb")
 organization_id_factory = unique_id_factory("o")
 snapshot_id_factory = unique_id_factory("sn")
 task_id_factory = unique_id_factory("task")
@@ -104,6 +106,7 @@ class Organization(Base):
     datasources: Mapped[list[Datasource]] = relationship(back_populates="organization", cascade="all, delete-orphan")
     events: Mapped[list[Event]] = relationship(back_populates="organization", cascade="all, delete-orphan")
     webhooks: Mapped[list[Webhook]] = relationship(back_populates="organization", cascade="all, delete-orphan")
+    feedback: Mapped[list[Feedback]] = relationship(back_populates="organization", cascade="all, delete-orphan")
     # We allow only 1 Turn connection per organization
     turn_connection: Mapped[TurnConnection | None] = relationship(
         back_populates="organization", cascade="all, delete-orphan", uselist=False
@@ -231,6 +234,34 @@ class Event(Base):
         return TypeAdapter(EventDataTypes).validate_python(self.data)
 
     __table_args__ = (Index("event_stream", "organization_id", created_at),)
+
+
+class Feedback(Base):
+    """Feedback, or a request for help, that a member of an organization sent about Evidential.
+
+    Any member may send feedback; only privileged users may read, resolve, or delete it.
+    """
+
+    __tablename__ = "feedback"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default=feedback_id_factory)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    # User ID can be None if the user is deleted
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    text: Mapped[str] = mapped_column(String(MAX_LENGTH_OF_FEEDBACK_TEXT))
+    tags: Mapped[list[str]] = mapped_column(ARRAY(String(64)), server_default="{}")
+    resolved_at: Mapped[datetime | None] = mapped_column()
+
+    created_at: Mapped[datetime] = mapped_column(server_default=sqlalchemy.sql.func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=sqlalchemy.sql.func.now(),
+        onupdate=sqlalchemy.sql.func.now(),
+    )
+
+    organization: Mapped[Organization] = relationship(back_populates="feedback")
+    user: Mapped[User | None] = relationship()
+
+    __table_args__ = (Index("ix_feedback_org_created", "organization_id", created_at),)
 
 
 class Task(Base):
@@ -514,6 +545,8 @@ class Experiment(Base):
     enable_autofail: Mapped[bool] = mapped_column(server_default=sqlalchemy.sql.false())
     autofail_window: Mapped[int] = mapped_column(server_default="24")
     autofail_outcome_value: Mapped[float] = mapped_column(server_default="0.0")
+    # Keep None for the update frequency (and let the system use a default). Required for backward compatibility.
+    update_frequency_hours: Mapped[int | None] = mapped_column()
 
     # Frequentist config params
     # JSON serialized form of a PowerResponse. Not required since some experiments may not have data to run
@@ -651,6 +684,9 @@ class Draw(Base):
     observed_at: Mapped[datetime | None] = mapped_column()
     outcome: Mapped[float | None] = mapped_column()
     autofailed_outcome: Mapped[bool | None] = mapped_column()
+    # When an arm update folded this draw's outcome into the arm's parameters.
+    # NULL until then, so each update reads only the outcomes recorded since the previous one.
+    applied_at: Mapped[datetime | None] = mapped_column()
     # Context values are assumed to be sorted by the experiment's corresponding context ids in ascending order.
     context_vals: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
     current_mu: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
@@ -661,13 +697,20 @@ class Draw(Base):
     arm: Mapped[Arm] = relationship("Arm", back_populates="draws", lazy="joined")
     experiment: Mapped[Experiment] = relationship("Experiment", back_populates="draws", lazy="joined")
     __table_args__ = (
-        # Each arm's resolved draws, newest outcome first, for the arm's recent outcomes that every outcome report
-        # reads while it holds the arm's lock.
+        # Each arm's resolved draws, newest outcome first. An arm update reads these to check whether any of the arm's
+        # outcomes have been applied yet; once updates are running, the newest resolved draw usually answers that.
         Index(
             "ix_draws_resolved",
             arm_id,
             observed_at.desc(),
             postgresql_where=sqlalchemy.text("outcome IS NOT NULL"),
+        ),
+        # Outcomes for each arm that have not yet been applied in an arm update.
+        # Each update reads them and marks them as applied
+        Index(
+            "ix_draws_unapplied",
+            arm_id,
+            postgresql_where=sqlalchemy.text("outcome IS NOT NULL AND applied_at IS NULL"),
         ),
         # The worker's view of an experiment's draws without outcomes, oldest first: autofail reads their deadlines
         # and DWH pulls read which ones to fill, without reading the resolved draws.

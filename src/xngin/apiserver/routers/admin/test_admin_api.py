@@ -2143,6 +2143,55 @@ def test_create_online_bandit_experiment_with_autofail(
 
 
 @pytest.mark.parametrize(
+    ("experiment_type", "omit_arm_descriptions", "omit_context_descriptions"),
+    [
+        (ExperimentsType.FREQ_PREASSIGNED, True, False),
+        (ExperimentsType.FREQ_ONLINE, True, False),
+        (ExperimentsType.MAB_ONLINE, True, False),
+        (ExperimentsType.MAB_ONLINE_DWH, True, False),
+        (ExperimentsType.CMAB_ONLINE, True, True),
+        (ExperimentsType.CMAB_ONLINE, False, True),
+    ],
+)
+def test_create_experiment_without_arm_or_context_descriptions(
+    testing_datasource,
+    aclient: AdminAPIClient,
+    experiment_type,
+    omit_arm_descriptions,
+    omit_context_descriptions,
+):
+    """Arm and context descriptions are optional; omitted ones are stored and returned as empty strings."""
+    datasource_id = testing_datasource.datasource_id
+    match experiment_type:
+        case ExperimentsType.FREQ_PREASSIGNED:
+            request_obj = make_create_preassigned_experiment_request(desired_n=10)
+        case ExperimentsType.FREQ_ONLINE:
+            request_obj = make_create_freq_online_experiment_request()
+        case _:
+            request_obj = make_create_online_bandit_experiment_request(
+                experiment_type=experiment_type, reward_type=LikelihoodTypes.BERNOULLI
+            )
+    if omit_arm_descriptions:
+        for arm in request_obj.design_spec.arms:
+            arm.arm_description = None
+    if omit_context_descriptions:
+        assert isinstance(request_obj.design_spec, CMABExperimentSpec)
+        assert request_obj.design_spec.contexts
+        for context in request_obj.design_spec.contexts:
+            context.context_description = None
+
+    created_experiment = aclient.create_experiment(datasource_id=datasource_id, body=request_obj, random_state=42).data
+    fetched = aclient.get_experiment_for_ui(datasource_id=datasource_id, experiment_id=created_experiment.experiment_id)
+    for design_spec in (created_experiment.design_spec, fetched.data.config.design_spec):
+        if omit_arm_descriptions:
+            assert [arm.arm_description for arm in design_spec.arms] == ["", ""]
+        if omit_context_descriptions:
+            assert isinstance(design_spec, CMABExperimentSpec)
+            assert design_spec.contexts
+            assert {context.context_description for context in design_spec.contexts} == {""}
+
+
+@pytest.mark.parametrize(
     ("experiment_type", "reward_type", "prior_type"),
     [
         (ExperimentsType.MAB_ONLINE, LikelihoodTypes.NORMAL, PriorTypes.NORMAL),
@@ -2357,6 +2406,51 @@ def test_update_arm(testing_experiment, aclient: AdminAPIClient):
     assert arm is not None
     assert arm.arm_name == "updated name"
     assert arm.arm_description == "updated desc"
+
+
+def test_update_bandit_arms_for_ui(testing_datasource, aclient: AdminAPIClient, eclient: ExperimentsAPIClient):
+    """The admin arm update applies recorded outcomes, incrementally or rebuilt from the prior."""
+    datasource_id = testing_datasource.datasource_id
+    experiment_id = make_bandit_online_experiment(aclient, datasource_id).config.experiment_id
+    assignment = eclient.get_assignment(
+        api_key=testing_datasource.key, experiment_id=experiment_id, participant_id="1"
+    ).data.assignment
+    assert assignment is not None
+    eclient.update_bandit_arm_with_participant_outcome(
+        api_key=testing_datasource.key,
+        body=UpdateBanditArmOutcomeRequest(outcome=1.0),
+        experiment_id=experiment_id,
+        participant_id="1",
+    )
+
+    def assigned_arm() -> ArmBandit:
+        """Read the assigned arm as the UI sees it."""
+        design_spec = aclient.get_experiment_for_ui(datasource_id=datasource_id, experiment_id=experiment_id).data
+        arm = next(arm for arm in design_spec.config.design_spec.arms if arm.arm_id == assignment.arm_id)
+        assert isinstance(arm, ArmBandit)
+        return arm
+
+    # Recording the outcome alone doesn't change the arm; the admin update applies it.
+    before = assigned_arm()
+    assert before.alpha == before.alpha_init
+    aclient.update_bandit_arms_for_ui(datasource_id=datasource_id, experiment_id=experiment_id)
+    after = assigned_arm()
+    assert before.alpha is not None
+    assert after.alpha == before.alpha + 1
+
+    # A rebuild from the prior gives the same result here, since the arm has seen exactly one outcome.
+    aclient.update_bandit_arms_for_ui(
+        datasource_id=datasource_id, experiment_id=experiment_id, update_from_initial_prior=True
+    )
+    rebuilt = assigned_arm()
+    assert (rebuilt.alpha, rebuilt.beta) == (after.alpha, after.beta)
+
+
+def test_update_bandit_arms_for_ui_rejects_frequentist_experiments(testing_experiment, aclient: AdminAPIClient):
+    with expect_status_code(422, text="Only bandit experiments have arms to update."):
+        aclient.update_bandit_arms_for_ui(
+            datasource_id=testing_experiment.datasource_id, experiment_id=testing_experiment.id
+        )
 
 
 def test_update_arm_invalid(use_deterministic_random, testing_datasource, testing_experiment, aclient: AdminAPIClient):

@@ -25,6 +25,21 @@ from xngin.cli.commands.create_testing_dwh import (
 TESTDATA = Path(__file__).resolve().parent.parent.parent / "apiserver/testdata"
 
 
+def test_a_git_lfs_pointer_is_refused_with_a_hint(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    src = tmp_path / "rows.csv.zst"
+    src.write_text("version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 123\n")
+    with pytest.raises(typer.Exit) as exc:
+        create_testing_dwh(dsn=flags.XNGIN_DEVDWH_DSN, src=src, table_name="never_created")
+    assert exc.value.exit_code == 2
+    assert "git lfs pull" in " ".join(capsys.readouterr().err.split())
+
+
+def test_a_missing_source_is_refused(tmp_path: Path):
+    with pytest.raises(typer.Exit) as exc:
+        create_testing_dwh(dsn=flags.XNGIN_DEVDWH_DSN, src=tmp_path / "absent.csv", table_name="never_created")
+    assert exc.value.exit_code == 2
+
+
 def test_jsonl_is_refused_for_postgres(tmp_path: Path):
     src = tmp_path / "rows.jsonl"
     src.write_text('{"id": 1}\n')

@@ -14,10 +14,10 @@ class FieldDescriptor(SchemaBaseModel):
     field_name: Annotated[str, Field(description="Name of the field in the data source")]
     data_type: Annotated[DataType, Field(description="The data type of this field")]
     description: Annotated[str, Field(description="Human-readable description of the field")] = ""
-    is_unique_id: Annotated[bool, Field(description="Whether this field uniquely identifies records")] = False
-    is_strata: Annotated[bool, Field(description="Whether this field should be used for stratification")] = False
-    is_filter: Annotated[bool, Field(description="Whether this field can be used as a filter")] = False
-    is_metric: Annotated[bool, Field(description="Whether this field can be used as a metric")] = False
+    is_unique_id: Annotated[bool, Field(description="When true this field uniquely identifies records")] = False
+    is_strata: Annotated[bool, Field(description="When true this field should be used for stratification")] = False
+    is_filter: Annotated[bool, Field(description="When true this field can be used as a filter")] = False
+    is_metric: Annotated[bool, Field(description="When true this field can be used as a metric")] = False
     extra: Annotated[dict[str, str] | None, Field(deprecated=True)] = None
 
     @field_validator("description", mode="before")

@@ -273,7 +273,7 @@ def solve_for_sample_size_individual(  # noqa: PLR0915
     """
     Calculate required sample size for individual randomization.
 
-    is_primary: whether this is the design's primary metric. One-time mode is only allowed there, so only the
+    is_primary: when True, this is the design's primary metric. One-time mode is only allowed there, so only the
     primary metric is marked one-time eligible or has one-time mode suggested in its message.
     """
 
