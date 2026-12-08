@@ -286,7 +286,7 @@ def test_get_experiment_assign_summary_with_one_arm_missing_stats(
 # model_construct bypasses validation intentionally, so suppress expected PydanticSerializationUnexpectedValue noise
 @pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning:pydantic")
 def test_create_experiment_api_table_name_and_primary_key_in_design_spec(
-    use_deterministic_random,
+    use_deterministic_participants,
     testing_datasource,
     aclient: AdminAPIClient,
     experiment_type: ExperimentsType,
@@ -464,7 +464,7 @@ def test_both_get_experiment_assignments_endpoints_have_matching_strata_ordering
 
 def test_cluster_key_exports_with_preassigned_assignments(
     testing_datasource,
-    use_deterministic_random,
+    use_deterministic_participants,
     aclient: AdminAPIClient,
     eclient: ExperimentsAPIClient,
 ):
