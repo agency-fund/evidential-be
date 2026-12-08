@@ -358,7 +358,7 @@ def test_relations(testcase, queries_dwh_session, shared_sample_tables):
     assert list(sorted([r.id for r in query_results])) == list(sorted(r.id for r in testcase.matches)), testcase
 
 
-def test_compose_eligible_clusters_query_returns_each_cluster_with_a_matching_row_once(
+def test_compose_eligible_clusters_query_returns_each_cluster_with_a_matching_row_once_in_order(
     queries_dwh_session, shared_sample_tables
 ):
     table: Table = shared_sample_tables.sample_clustered_table
@@ -366,7 +366,7 @@ def test_compose_eligible_clusters_query_returns_each_cluster_with_a_matching_ro
     q = compose_eligible_clusters_query(table, filters, cluster_key="cluster_key")
     rows = queries_dwh_session.execute(q).all()
 
-    assert sorted(row.cluster_key for row in rows) == ["b", "c", "d"]
+    assert [row.cluster_key for row in rows] == ["b", "c", "d"]
 
 
 def test_compose_cluster_members_query_returns_only_matching_rows_of_the_given_clusters(

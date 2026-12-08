@@ -131,11 +131,11 @@ def _get_cluster_column(sa_table: Table, cluster_key: str) -> ColumnElement:
 
 
 def compose_eligible_clusters_query(sa_table: Table, filters: list[ColumnElement], cluster_key: str) -> Select[Any]:
-    """Builds a query for the distinct cluster IDs that have at least one row matching ``filters``."""
+    """Builds a query for the distinct cluster IDs, in order, that have at least one row matching ``filters``."""
     cluster_col = _get_cluster_column(sa_table, cluster_key)
     # Label the column so callers can read it as row.cluster_key whatever the warehouse calls it, e.g. a dotted
     # BigQuery RECORD sub-field.
-    return select(cluster_col.label("cluster_key")).filter(*filters).group_by(cluster_col)
+    return select(cluster_col.label("cluster_key")).filter(*filters).group_by(cluster_col).order_by(cluster_col)
 
 
 def compose_cluster_members_query(
