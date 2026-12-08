@@ -48,7 +48,8 @@ from xngin.ops.threads import ThreadTimeout, timeout_thread
 
 # More distinct values than this suggests the cluster column doesn't group participants (e.g. it's a unique ID).
 MAX_ELIGIBLE_CLUSTERS = 50_000
-# Each cluster ID is one query parameter, and BigQuery, the lowest limit among our warehouses, accepts 10,000.
+# Each cluster ID could be one query parameter so we batch conservatively to avoid large IN(...) or equivalent
+# expressions.
 CLUSTER_ID_BATCH_SIZE = 9_000
 
 

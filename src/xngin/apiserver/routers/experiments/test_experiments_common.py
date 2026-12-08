@@ -978,6 +978,7 @@ def _create_clustered_preassigned_experiment(
 def test_analyze_experiment_freq_impl_with_cluster_key(
     xngin_session,
     testing_datasource,
+    use_deterministic_participants,
 ):
     """``analyze_experiment_freq_impl`` uses cluster-robust SEs when the experiment has a cluster key.
 
