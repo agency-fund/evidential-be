@@ -2465,7 +2465,7 @@ async def test_get_experiment_assignments_as_csv_impl_omits_strata_columns_when_
 
 
 FREQ_CSV_COLUMNS = ["participant_id", "arm_id", "arm_name", "created_at"]
-# Postgres truncates identifiers to 63 bytes, which these names share.
+# Distinct names that Postgres would truncate to the same 63-byte identifier.
 LONG_STRATUM_A = "x" * 63 + "_a"
 LONG_STRATUM_B = "x" * 63 + "_b"
 
@@ -2475,11 +2475,10 @@ def make_experiment_with_renamed_strata(
     datasource: tables.Datasource,
     strata_names: list[str],
 ) -> tables.Experiment:
-    """Commits a preassigned experiment whose strata are strata_names, with one assignment of participant p1.
+    """Commits a preassigned experiment with strata named strata_names and one assignment, for participant p1.
 
-    The test warehouse is Postgres, which truncates column names to 63 bytes, so the experiment is designed with
-    stand-in strata and then renamed, as BigQuery or Redshift columns could be named. p1's value for each stratum is
-    the stratum's index in strata_names.
+    The test warehouse can't hold every name as a column, so up to 3 stand-in strata are designed, then renamed.
+    p1's value for each stratum is its index in strata_names.
     """
     stand_ins = ["current_income", "ethnicity", "gender"][: len(strata_names)]
     assert len(stand_ins) == len(strata_names)

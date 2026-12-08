@@ -45,8 +45,7 @@ def _build_freq_experiment_assignments_select_query(
         raise LateValidationError(f"unsupported experiment type for frequentist export: {experiment_type}")
 
     if strata_names:
-        # Postgres truncates identifiers to 63 bytes, which would cut or merge long field names, so strata columns are
-        # labeled by position.
+        # Alias strata columns by position, since Postgres truncates identifiers to 63 bytes.
         aliases = [f"s{i}" for i in range(len(strata_names))]
         projected_columns = [sql.Identifier("strata", alias) for alias in aliases]
         joined_projected_columns = sql.SQL(", ").join(projected_columns)
@@ -96,10 +95,9 @@ def _build_freq_experiment_assignments_select_query(
 
 
 def _strata_csv_headers(strata_names: list[str], fixed_columns: list[str]) -> list[str]:
-    """Each stratum's header: its name, or, if one of fixed_columns has that name, the name prefixed with "strata_".
+    """Returns each stratum's CSV header: its name, or "strata_<name>" if it clashes with a fixed column.
 
-    If the prefixed header is also another stratum's name, a counting suffix makes it unique, so that "participant_id"
-    beside a stratum named "strata_participant_id" becomes "strata_participant_id_1".
+    If "strata_<name>" is also taken, the first free "strata_<name>_<n>" is used.
     """
     taken = {*fixed_columns, *strata_names}
     headers = []
@@ -117,7 +115,7 @@ def _strata_csv_headers(strata_names: list[str], fixed_columns: list[str]) -> li
 
 
 def _freq_experiment_assignments_csv_header(strata_names: list[str], cluster_key_name: str | None) -> bytes:
-    """The CSV header for _build_freq_experiment_assignments_select_query, whose columns it must list in order."""
+    """Returns the CSV header row for _build_freq_experiment_assignments_select_query, in its column order."""
     columns = ["participant_id"]
     if cluster_key_name is not None:
         columns.append("cluster_key")
@@ -192,7 +190,7 @@ def get_experiment_assignments_as_csv_impl(
         select_query = _build_freq_experiment_assignments_select_query(
             experiment.id, experiment.experiment_type, strata_names, cluster_key_name
         )
-        # Postgres would name the strata columns by alias, so the header is written here.
+        # Postgres would label strata columns by their aliases (s0, s1, ...), so write the header here.
         content = itertools.chain(
             [_freq_experiment_assignments_csv_header(strata_names, cluster_key_name)],
             select_as_csv(xngin_session, select_query, buffer_size_bytes=CSV_STREAM_CHUNK_SIZE_BYTES),

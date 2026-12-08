@@ -1204,7 +1204,7 @@ class BaseFrequentistDesignSpec(BaseDesignSpec):
 
     @model_validator(mode="after")
     def validate_strata(self) -> Self:
-        """Validate that the strata are valid."""
+        """Rejects strata that use the primary key or repeat a field."""
         if any(stratum.field_name == self.primary_key for stratum in self.strata):
             raise ValueError(f"Primary key {self.primary_key} cannot be used in strata.")
         counts = Counter(stratum.field_name for stratum in self.strata)
