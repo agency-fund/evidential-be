@@ -1,9 +1,11 @@
+import csv
 from collections import defaultdict
 from collections.abc import Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextlib import nullcontext as does_not_raise
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from typing import cast
 
 import numpy as np
@@ -74,7 +76,10 @@ from xngin.apiserver.routers.experiments.experiments_common import (
     record_bandit_outcome_impl,
     update_bandit_arms_impl,
 )
-from xngin.apiserver.routers.experiments.experiments_common_csv import get_experiment_assignments_as_csv_impl
+from xngin.apiserver.routers.experiments.experiments_common_csv import (
+    get_experiment_assignments_as_csv_impl,
+    get_experiment_assignments_impl,
+)
 from xngin.apiserver.routers.experiments.property_filters import passes_filters
 from xngin.apiserver.routers.preloads import (
     EXPERIMENT_FIELDS_WITH_FILTERS,
@@ -2457,6 +2462,153 @@ async def test_get_experiment_assignments_as_csv_impl_omits_strata_columns_when_
         f"p1,{arm_name_to_id['control']},control,2025-01-01T00:00:00Z",
         f"p2,{arm_name_to_id['treatment']},treatment,2025-01-02T00:00:00Z",
     }
+
+
+FREQ_CSV_COLUMNS = ["participant_id", "arm_id", "arm_name", "created_at"]
+# Distinct names that Postgres would truncate to the same 63-byte identifier.
+LONG_STRATUM_A = "x" * 63 + "_a"
+LONG_STRATUM_B = "x" * 63 + "_b"
+
+
+def make_experiment_with_renamed_strata(
+    xngin_session: Session,
+    datasource: tables.Datasource,
+    strata_names: list[str],
+) -> tables.Experiment:
+    """Commits a preassigned experiment with strata named strata_names and one assignment, for participant p1.
+
+    The test warehouse can't hold every name as a column, so up to 3 stand-in strata are designed, then renamed.
+    p1's value for each stratum is its index in strata_names.
+    """
+    stand_ins = ["current_income", "ethnicity", "gender"][: len(strata_names)]
+    assert len(stand_ins) == len(strata_names)
+    experiment, _ = make_insertable_experiment(
+        datasource,
+        design_spec=PreassignedFrequentistExperimentSpec(
+            experiment_name="test experiment",
+            description="test experiment",
+            table_name=TESTING_DWH_TABLE_NAME,
+            primary_key="id",
+            start_date=datetime(2024, 1, 1, tzinfo=UTC),
+            end_date=datetime.now(UTC) + timedelta(days=1),
+            arms=[Arm(arm_name="control", arm_description=""), Arm(arm_name="treatment", arm_description="")],
+            strata=[Stratum(field_name=name) for name in stand_ins],
+            metrics=[DesignSpecMetricRequest(field_name="is_onboarded", metric_pct_change=0.1)],
+            filters=[],
+        ),
+    )
+    strata_fields = sorted((f for f in experiment.experiment_fields if f.is_strata), key=lambda f: f.field_name)
+    for field, name in zip(strata_fields, strata_names, strict=True):
+        field.field_name = name
+    xngin_session.add(experiment)
+    xngin_session.flush()
+    xngin_session.add(
+        tables.ArmAssignment(
+            experiment_id=experiment.id,
+            participant_id="p1",
+            arm_id=experiment.arms[0].id,
+            created_at=datetime(2025, 1, 1, tzinfo=UTC),
+            strata=[{"field_name": name, "strata_value": str(i)} for i, name in enumerate(strata_names)],
+        )
+    )
+    xngin_session.commit()
+    return experiment
+
+
+async def export_assignments_csv(xngin_session: Session, experiment: tables.Experiment) -> list[list[str]]:
+    response = get_experiment_assignments_as_csv_impl(xngin_session, experiment)
+    return list(csv.reader(StringIO((await collect_streaming_response_body(response)).decode())))
+
+
+async def test_get_experiment_assignments_as_csv_impl_keeps_long_strata_names_that_share_a_prefix(
+    xngin_session, testing_datasource
+):
+    experiment = make_experiment_with_renamed_strata(
+        xngin_session, testing_datasource.ds, [LONG_STRATUM_A, LONG_STRATUM_B]
+    )
+
+    header, row = await export_assignments_csv(xngin_session, experiment)
+
+    assert header == [*FREQ_CSV_COLUMNS, LONG_STRATUM_A, LONG_STRATUM_B]
+    assert row[-2:] == ["0", "1"]
+
+
+@pytest.mark.parametrize(
+    "stratum_name",
+    [
+        pytest.param("y" * 100, id="ascii"),
+        # 40 characters but 80 bytes: Postgres limits identifiers by bytes.
+        pytest.param("é" * 40, id="multibyte"),
+        # The longest name experiment_fields.field_name can store.
+        pytest.param("z" * 255, id="longest"),
+    ],
+)
+async def test_get_experiment_assignments_as_csv_impl_keeps_full_name_of_long_stratum(
+    xngin_session, testing_datasource, stratum_name
+):
+    experiment = make_experiment_with_renamed_strata(xngin_session, testing_datasource.ds, [stratum_name])
+
+    header, row = await export_assignments_csv(xngin_session, experiment)
+
+    assert header == [*FREQ_CSV_COLUMNS, stratum_name]
+    assert row[-1] == "0"
+
+
+@pytest.mark.parametrize("stratum_name", FREQ_CSV_COLUMNS)
+async def test_get_experiment_assignments_as_csv_impl_prefixes_strata_named_like_columns(
+    xngin_session, testing_datasource, stratum_name
+):
+    experiment = make_experiment_with_renamed_strata(xngin_session, testing_datasource.ds, [stratum_name])
+
+    header, row = await export_assignments_csv(xngin_session, experiment)
+
+    assert header == [*FREQ_CSV_COLUMNS, f"strata_{stratum_name}"]
+    assert row[-1] == "0"
+
+
+async def test_get_experiment_assignments_as_csv_impl_suffixes_prefixed_header_that_a_stratum_has(
+    xngin_session, testing_datasource
+):
+    experiment = make_experiment_with_renamed_strata(
+        xngin_session, testing_datasource.ds, ["participant_id", "strata_participant_id"]
+    )
+
+    header, row = await export_assignments_csv(xngin_session, experiment)
+
+    assert header == [*FREQ_CSV_COLUMNS, "strata_participant_id_1", "strata_participant_id"]
+    assert row[-2:] == ["0", "1"]
+
+
+async def test_get_experiment_assignments_as_csv_impl_keeps_stratum_named_cluster_key_without_a_cluster_key(
+    xngin_session, testing_datasource
+):
+    experiment = make_experiment_with_renamed_strata(xngin_session, testing_datasource.ds, ["cluster_key"])
+
+    header, _ = await export_assignments_csv(xngin_session, experiment)
+
+    assert header == [*FREQ_CSV_COLUMNS, "cluster_key"]
+
+
+async def test_get_experiment_assignments_as_csv_impl_quotes_strata_headers(xngin_session, testing_datasource):
+    experiment = make_experiment_with_renamed_strata(xngin_session, testing_datasource.ds, ["has,comma", 'quo"te'])
+
+    response = get_experiment_assignments_as_csv_impl(xngin_session, experiment)
+    csv_bytes = await collect_streaming_response_body(response)
+
+    assert csv_bytes.decode().splitlines()[0] == 'participant_id,arm_id,arm_name,created_at,"has,comma","quo""te"'
+
+
+def test_get_experiment_assignments_impl_keeps_long_strata_names_that_share_a_prefix(xngin_session, testing_datasource):
+    experiment = make_experiment_with_renamed_strata(
+        xngin_session, testing_datasource.ds, [LONG_STRATUM_A, LONG_STRATUM_B]
+    )
+
+    [assignment] = get_experiment_assignments_impl(xngin_session, experiment)
+
+    assert assignment["strata"] == [
+        {"field_name": LONG_STRATUM_A, "strata_value": "0"},
+        {"field_name": LONG_STRATUM_B, "strata_value": "1"},
+    ]
 
 
 async def test_get_experiment_assignments_as_csv_impl_omits_context_vals_for_mab_experiment(
