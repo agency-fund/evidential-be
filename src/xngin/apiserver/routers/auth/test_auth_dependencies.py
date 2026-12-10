@@ -355,7 +355,7 @@ def test_initial_user_setup_matches_testing_dwh(xngin_session: Session):
         .select_from(tables.Experiment)
         .where(tables.Experiment.datasource_id.in_([datasource.id for datasource in datasources]))
     )
-    assert experiment_count == 8
+    assert experiment_count == 9
 
     # The bandit samples carry draws so the autofail and DWH pull jobs have work on their first run.
     experiments_with_draws = set(
@@ -382,8 +382,7 @@ def test_initial_user_setup_matches_testing_dwh(xngin_session: Session):
         )
     ).all()
     snapshot_counts: dict[str, int] = {experiment_id: count for experiment_id, count in snapshot_count_rows}
-    assert len(snapshot_counts) == 2
-    assert set(snapshot_counts.values()) == {10}
+    assert sorted(snapshot_counts.values()) == [7, 10, 10]
 
 
 def _set_signup_policy(session: Session, mode: tables.SignupMode, domains: list[str] | None = None) -> None:

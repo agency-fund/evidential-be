@@ -37,7 +37,7 @@ def analyze_metric_power(
         arm_weights: Optional list of weights (summing to 100) for unbalanced arms, else assumes equal allocation.
         desired_n: Optional desired sample size. If provided, calculates MDE for the desired_n
             instead of the minimum sample size for a desired effect. Applies to all metrics.
-        is_primary: Whether this is the design's primary metric, the only one that may use one-time mode.
+        is_primary: When True, this is the design's primary metric, the only one that may use one-time mode.
 
     Returns:
         MetricPowerAnalysis containing power analysis results

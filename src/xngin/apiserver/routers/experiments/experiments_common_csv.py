@@ -1,4 +1,7 @@
-from collections.abc import Generator
+import csv
+import io
+import itertools
+from collections.abc import Generator, Iterator
 
 from fastapi.responses import StreamingResponse
 from psycopg import sql
@@ -42,14 +45,16 @@ def _build_freq_experiment_assignments_select_query(
         raise LateValidationError(f"unsupported experiment type for frequentist export: {experiment_type}")
 
     if strata_names:
-        projected_columns = [sql.Identifier("strata", strata_name) for strata_name in strata_names]
+        # Alias strata columns by position, since Postgres truncates identifiers to 63 bytes.
+        aliases = [f"s{i}" for i in range(len(strata_names))]
+        projected_columns = [sql.Identifier("strata", alias) for alias in aliases]
         joined_projected_columns = sql.SQL(", ").join(projected_columns)
         extra_columns = t", {joined_projected_columns:q}"
 
         # Use MAX(... FILTER ...) to pivot validated single-value strata rows into columns.
         lateral_columns = [
-            t"MAX(elem.strata_value) FILTER (WHERE elem.field_name = {strata_name}) AS {strata_name:i}"
-            for strata_name in strata_names
+            t"MAX(elem.strata_value) FILTER (WHERE elem.field_name = {strata_name}) AS {alias:i}"
+            for strata_name, alias in zip(strata_names, aliases, strict=True)
         ]
         joined_lateral_columns = sql.SQL(", ").join(lateral_columns)
         lateral_join = t"""
@@ -87,6 +92,38 @@ def _build_freq_experiment_assignments_select_query(
         {lateral_join:q}
         WHERE aa.experiment_id = {experiment_id}
     """
+
+
+def _strata_csv_headers(strata_names: list[str], fixed_columns: list[str]) -> list[str]:
+    """Returns each stratum's CSV header: its name, or "strata_<name>" if it clashes with a fixed column.
+
+    If "strata_<name>" is also taken, the first free "strata_<name>_<n>" is used.
+    """
+    taken = {*fixed_columns, *strata_names}
+    headers = []
+    for name in strata_names:
+        header = name
+        if name in fixed_columns:
+            header = f"strata_{name}"
+            suffix = 0
+            while header in taken:
+                suffix += 1
+                header = f"strata_{name}_{suffix}"
+            taken.add(header)
+        headers.append(header)
+    return headers
+
+
+def _freq_experiment_assignments_csv_header(strata_names: list[str], cluster_key_name: str | None) -> bytes:
+    """Returns the CSV header row for _build_freq_experiment_assignments_select_query, in its column order."""
+    columns = ["participant_id"]
+    if cluster_key_name is not None:
+        columns.append("cluster_key")
+    columns += ["arm_id", "arm_name", "created_at"]
+    columns += _strata_csv_headers(strata_names, columns)
+    buffer = io.StringIO()
+    csv.writer(buffer, lineterminator="\n").writerow(columns)
+    return buffer.getvalue().encode()
 
 
 def _build_bandit_experiment_assignments_select_query(
@@ -146,11 +183,17 @@ def get_experiment_assignments_as_csv_impl(
     xngin_session: Session,
     experiment: tables.Experiment,
 ) -> CsvStreamingResponse:
-    strata_names = _get_assignment_csv_strata_names_from_experiment(experiment)
-    cluster_key_name = _get_assignment_cluster_key_name_from_experiment(experiment)
+    content: Iterator[bytes]
     if experiment.experiment_type in {ExperimentsType.FREQ_ONLINE.value, ExperimentsType.FREQ_PREASSIGNED.value}:
+        strata_names = _get_assignment_csv_strata_names_from_experiment(experiment)
+        cluster_key_name = _get_assignment_cluster_key_name_from_experiment(experiment)
         select_query = _build_freq_experiment_assignments_select_query(
             experiment.id, experiment.experiment_type, strata_names, cluster_key_name
+        )
+        # Postgres would label strata columns by their aliases (s0, s1, ...), so write the header here.
+        content = itertools.chain(
+            [_freq_experiment_assignments_csv_header(strata_names, cluster_key_name)],
+            select_as_csv(xngin_session, select_query, buffer_size_bytes=CSV_STREAM_CHUNK_SIZE_BYTES),
         )
     else:
         select_query = _build_bandit_experiment_assignments_select_query(
@@ -158,9 +201,12 @@ def get_experiment_assignments_as_csv_impl(
             experiment.experiment_type,
             include_context_vals=experiment.experiment_type == ExperimentsType.CMAB_ONLINE.value,
         )
+        content = select_as_csv(
+            xngin_session, select_query, buffer_size_bytes=CSV_STREAM_CHUNK_SIZE_BYTES, include_header=True
+        )
     filename = f"experiment_{experiment.id}_assignments.csv"
     return CsvStreamingResponse(
-        select_as_csv(xngin_session, select_query, buffer_size_bytes=CSV_STREAM_CHUNK_SIZE_BYTES, include_header=True),
+        content,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

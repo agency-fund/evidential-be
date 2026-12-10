@@ -568,6 +568,15 @@ def test_repeated_metrics_rejected():
         PowerRequest.model_validate({"table_name": "dwh", "n_arms": 2, "metrics": metrics})
 
 
+def test_repeated_strata_rejected():
+    strata = [{"field_name": "income"}, {"field_name": "age"}, {"field_name": "income"}, {"field_name": "age"}]
+
+    with pytest.raises(
+        ValidationError, match='Each stratum can be listed only once; listed more than once: "age", "income"'
+    ):
+        PreassignedFrequentistExperimentSpec.model_validate(_preassigned_spec_payload(strata=strata))
+
+
 def test_design_spec_metric_request_to_design_spec_metric_keeps_toggle():
     request = DesignSpecMetricRequest(
         field_name="metric1",

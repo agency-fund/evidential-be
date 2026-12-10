@@ -15,6 +15,12 @@ MAX_LENGTH_OF_DOMAIN_VALUE = 128
 # Maximum number of email domains that may have domain settings.
 MAX_NUMBER_OF_DOMAIN_SETTINGS = 100
 
+# Maximum length of the text of a feedback item.
+MAX_LENGTH_OF_FEEDBACK_TEXT = 5000
+
+# Maximum number of tags on a feedback item.
+MAX_NUMBER_OF_FEEDBACK_TAGS = 10
+
 # Maximum length of fields that hold URLs.
 MAX_LENGTH_OF_URL_VALUE = 500
 
@@ -64,3 +70,6 @@ MIN_TIME_UNTIL_NEW_END_DATE = timedelta(hours=6)
 
 # Turn.io related limits
 TURN_REQUEST_TIMEOUT_SECONDS = 10
+
+# Default number of hours between bandit updates if not specified.
+DEFAULT_UPDATE_FREQUENCY_HOURS = 4

@@ -23,6 +23,7 @@ from pydantic import (
 from xngin.apiserver.common_field_types import FieldName
 from xngin.apiserver.exceptions_common import DwhErrorCode, LateValidationError
 from xngin.apiserver.limits import (
+    DEFAULT_UPDATE_FREQUENCY_HOURS,
     MAX_GCP_SERVICE_ACCOUNT_LEN,
     MAX_LENGTH_OF_CLUSTER_KEY_VALUE,
     MAX_LENGTH_OF_DESCRIPTION_VALUE,
@@ -496,7 +497,7 @@ class ArmAnalysis(Arm):
     ]
     is_baseline: Annotated[
         bool,
-        Field(description="Whether this arm is the baseline/control arm for comparison."),
+        Field(description="When true, this arm is the baseline/control arm for comparison."),
     ]
 
     @field_serializer(
@@ -1203,9 +1204,16 @@ class BaseFrequentistDesignSpec(BaseDesignSpec):
 
     @model_validator(mode="after")
     def validate_strata(self) -> Self:
-        """Validate that the strata are valid."""
+        """Rejects strata that use the primary key or repeat a field."""
         if any(stratum.field_name == self.primary_key for stratum in self.strata):
             raise ValueError(f"Primary key {self.primary_key} cannot be used in strata.")
+        counts = Counter(stratum.field_name for stratum in self.strata)
+        duplicates = sorted(name for name, count in counts.items() if count > 1)
+        if duplicates:
+            listed = ", ".join(f'"{name}"' for name in duplicates)
+            raise ValueError(
+                f"Each stratum can be listed only once; listed more than once: {listed}. Remove the repeats."
+            )
         return self
 
 
@@ -1269,6 +1277,17 @@ class BaseBanditExperimentSpec(BaseDesignSpec):
             ),
         ),
     ] = 0.0
+    update_frequency_hours: Annotated[
+        int,
+        Field(
+            description=(
+                "How often, in hours, Evidential updates the arms' parameters from all outcomes recorded so far. "
+                "Outcomes are stored as they arrive and take effect at the next update. "
+                f"Default is {DEFAULT_UPDATE_FREQUENCY_HOURS} hours."
+            ),
+            ge=1,
+        ),
+    ] = DEFAULT_UPDATE_FREQUENCY_HOURS
 
     @model_validator(mode="after")
     def check_arm_missing_params(self) -> Self:
