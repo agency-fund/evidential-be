@@ -457,6 +457,10 @@ jobs:
         env:
           SECRET_ARN: ${{ vars.XNGIN_CI_AWS_RS_SECRET_ARN }}
           HOST: ${{ vars.XNGIN_CI_AWS_RS_HOST }}
+      # Tests drop the schemas they create in the shared Redshift when they finish; this drops those that cancelled runs
+      # left behind.
+      - run: uv run xngin-cli drop-leftover-schemas --dsn "${XNGIN_DEVDWH_AWS_RS_DSN}"
+        continue-on-error: true
       - name: Redshift integration tests
         run: uv run pytest -v -rA -m integration src/xngin
         env:

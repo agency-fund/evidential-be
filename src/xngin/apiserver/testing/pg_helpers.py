@@ -49,7 +49,8 @@ _DATABASE_SUFFIX = (
     f"_{datetime.now(UTC).strftime(_STARTED_FORMAT)}_{_RUN_ID}_{os.environ.get('PYTEST_XDIST_WORKER', 'main')}"
 )
 
-# Matches the names of test databases, which end with a _DATABASE_SUFFIX, capturing when their process started.
+# Matches the names of test databases and schemas, which end with a _DATABASE_SUFFIX, capturing when their process
+# started.
 _TEST_DATABASE_NAME = re.compile(r"_(?P<started>\d{8}t\d{6})_[0-9a-f]{8}_(main|gw\d+)$")
 
 # The URLs of the databases this process created, which it drops when its tests pass.
@@ -63,6 +64,21 @@ def with_name_suffix(name: str) -> str:
     this suffix, as test databases do.
     """
     return f"{name}{_DATABASE_SUFFIX}"
+
+
+def is_leftover(name: str, now: datetime) -> bool:
+    """Returns whether name ends with a test run's suffix (see with_name_suffix) and that run started more than
+    _LEFTOVER_MAX_AGE before now, so that whatever bears the name is no longer in use.
+    """
+    match = _TEST_DATABASE_NAME.search(name)
+    if match is None:
+        return False
+    try:
+        started = datetime.strptime(match["started"], _STARTED_FORMAT).replace(tzinfo=UTC)
+    except ValueError:
+        # The digits are not a date and time, so no test run made the name.
+        return False
+    return now - started > _LEFTOVER_MAX_AGE
 
 
 def with_database_suffix(connect_url: str) -> str:
@@ -108,9 +124,7 @@ def _drop_leftovers(conn: psycopg3.Connection, current_template: str, now: datet
     for name in other_templates[_OTHER_TEMPLATES_KEPT:]:
         _drop_template(conn, name)
     for (name,) in rows:
-        if (match := _TEST_DATABASE_NAME.search(name)) and (
-            now - datetime.strptime(match["started"], _STARTED_FORMAT).replace(tzinfo=UTC) > _LEFTOVER_MAX_AGE
-        ):
+        if is_leftover(name, now):
             _drop_database(conn, name)
 
 
