@@ -15,6 +15,7 @@
 | src/xngin/apiserver/dns/test\_safe\_resolve.py                                     |       45 |        2 |     96% |    49, 53 |
 | src/xngin/apiserver/dwh/dwh\_errors.py                                             |      258 |       11 |     96% |158, 287, 309, 390-392, 400-402, 428, 434 |
 | src/xngin/apiserver/dwh/dwh\_session.py                                            |      268 |       26 |     90% |77-79, 173-174, 243, 253, 296, 298, 308, 310, 333-334, 375, 388-397, 677-684, 688, 743, 759 |
+| src/xngin/apiserver/dwh/dwh\_test\_helpers.py                                      |      108 |       14 |     87% |183-192, 219-222, 226-227 |
 | src/xngin/apiserver/dwh/dwh\_utils.py                                              |       37 |        3 |     92% |50, 57, 83 |
 | src/xngin/apiserver/dwh/field\_aliases.py                                          |       27 |        1 |     96% |        42 |
 | src/xngin/apiserver/dwh/google\_sheets.py                                          |      265 |        9 |     97% |51, 185, 263-265, 284-292, 295, 400 |
@@ -24,14 +25,14 @@
 | src/xngin/apiserver/dwh/queries.py                                                 |       47 |        2 |     96% |    92, 95 |
 | src/xngin/apiserver/dwh/query\_constructors.py                                     |       80 |        4 |     95% |70-71, 90-91 |
 | src/xngin/apiserver/dwh/test\_dialect\_sql.py                                      |       74 |        6 |     92% |494, 507, 510-513 |
-| src/xngin/apiserver/dwh/test\_dwh\_errors\_bigquery.py                             |      259 |      170 |     34% |67, 72-74, 80-96, 102, 112-126, 131-137, 143-146, 152-156, 165-171, 178-189, 195-207, 215-249, 257-268, 274-286, 293-316, 324-326, 333-335, 342-349, 358-359, 366-382, 400-430 |
+| src/xngin/apiserver/dwh/test\_dwh\_errors\_bigquery.py                             |      228 |      170 |     25% |56, 61-63, 69-85, 91, 101-115, 120-126, 130-133, 137-141, 148-154, 159-170, 174-186, 192-226, 232-241, 245-257, 262-285, 291-293, 298-300, 305-312, 319-320, 325-341, 357-387 |
 | src/xngin/apiserver/dwh/test\_dwh\_errors\_postgres.py                             |      230 |        3 |     99% |50, 315-316 |
-| src/xngin/apiserver/dwh/test\_dwh\_identifiers\_bigquery.py                        |       77 |       44 |     43% |49-51, 58-59, 67-68, 82-115, 126-127, 131-132, 136-137, 143-144, 149-151, 167-171 |
-| src/xngin/apiserver/dwh/test\_dwh\_identifiers\_redshift.py                        |       34 |       10 |     71% |47-48, 53-54, 60, 66, 70, 76, 81-82 |
+| src/xngin/apiserver/dwh/test\_dwh\_identifiers\_bigquery.py                        |       76 |       44 |     42% |52-54, 61-62, 70-71, 85-118, 129-130, 134-135, 139-140, 146-147, 152-154, 170-174 |
+| src/xngin/apiserver/dwh/test\_dwh\_identifiers\_redshift.py                        |       34 |       10 |     71% |44-45, 50-51, 57, 63, 67, 73, 78-79 |
 | src/xngin/apiserver/dwh/test\_dwh\_records\_bigquery.py                            |       28 |       13 |     54% |24-25, 32-56 |
 | src/xngin/apiserver/dwh/test\_dwh\_session.py                                      |      194 |        1 |     99% |       131 |
 | src/xngin/apiserver/dwh/test\_dwh\_time\_types\_bigquery.py                        |       16 |        3 |     81% | 22-23, 30 |
-| src/xngin/apiserver/dwh/test\_dwh\_time\_types\_redshift.py                        |       21 |        4 |     81% |39-40, 46, 52 |
+| src/xngin/apiserver/dwh/test\_dwh\_time\_types\_redshift.py                        |       20 |        4 |     80% |29-30, 36, 42 |
 | src/xngin/apiserver/dwh/test\_google\_sheets.py                                    |      834 |        6 |     99% |98, 133, 156-159 |
 | src/xngin/apiserver/dwh/test\_queries.py                                           |       71 |        1 |     99% |       170 |
 | src/xngin/apiserver/dwh/test\_query\_constructors.py                               |      160 |        2 |     99% |  444, 461 |
@@ -78,14 +79,14 @@
 | src/xngin/apiserver/storage/bootstrap.py                                           |      100 |        5 |     95% |346, 349, 451-453 |
 | src/xngin/apiserver/storage/bootstrap\_snapshots.py                                |      253 |       49 |     81% |134, 144-152, 169, 184, 186, 189-190, 196, 199, 201, 206, 211, 216, 306-308, 388, 396, 407, 504, 510, 522, 534, 580, 606-611, 627-654 |
 | src/xngin/apiserver/storage/storage\_format\_converters.py                         |      211 |       11 |     95% |49, 150, 155-156, 273, 311, 329, 367, 503, 565-566 |
-| src/xngin/apiserver/storage/test\_bootstrap\_bigquery.py                           |       21 |        6 |     71% |26-27, 38-43 |
+| src/xngin/apiserver/storage/test\_bootstrap\_bigquery.py                           |       22 |        6 |     73% |22-23, 34-39 |
 | src/xngin/apiserver/test\_handler\_routes.py                                       |       49 |        4 |     92% |90, 93, 99, 103 |
 | src/xngin/apiserver/test\_request\_context\_middleware.py                          |      148 |        2 |     99% |    45, 49 |
 | src/xngin/apiserver/testing/assertions.py                                          |       68 |        6 |     91% |20, 41, 58, 61, 69, 103 |
 | src/xngin/apiserver/testing/database\_plugin.py                                    |       33 |       11 |     67% |34-37, 39-42, 54-57 |
-| src/xngin/apiserver/testing/helpers.py                                             |      104 |       21 |     80% |39, 58, 73, 75, 88, 98, 102, 104, 108, 148, 165-179 |
+| src/xngin/apiserver/testing/helpers.py                                             |      101 |       21 |     79% |38, 57, 72, 74, 87, 97, 101, 103, 107, 147, 164-178 |
 | src/xngin/apiserver/testing/stress\_dwh\_def.py                                    |       73 |        1 |     99% |       299 |
-| src/xngin/apiserver/testing/stress\_loaders.py                                     |       56 |       16 |     71% |67-79, 85-106 |
+| src/xngin/apiserver/testing/stress\_loaders.py                                     |       53 |       16 |     70% |70-82, 88-109 |
 | src/xngin/apiserver/testing/worker\_helpers.py                                     |      169 |       13 |     92% |127, 190, 238-240, 246, 249, 265, 271, 279-281, 297 |
 | src/xngin/apiserver/worker/attempts.py                                             |      123 |        4 |     97% |242-243, 257-258 |
 | src/xngin/apiserver/worker/jobs/bandit\_outcomes.py                                |       34 |        1 |     97% |        68 |
@@ -99,8 +100,8 @@
 | src/xngin/apiserver/worker/tq/test\_tq.py                                          |      242 |        2 |     99% |  103, 118 |
 | src/xngin/apiserver/worker/tq/tq\_test\_support.py                                 |       48 |        5 |     90% |27-28, 46, 48, 70 |
 | src/xngin/cli/commands/create\_testing\_dwh.py                                     |      264 |       75 |     72% |76, 112, 123, 178, 229, 250-260, 264-269, 286-287, 291-292, 296-331, 336-344, 349, 358-393, 545, 548-549, 579, 587, 593 |
-| src/xngin/cli/commands/databases.py                                                |       86 |       60 |     30% |40-52, 57-61, 66-83, 92-115, 130-137, 142-152, 167-178 |
-| src/xngin/cli/commands/test\_create\_testing\_dwh\_bigquery.py                     |       34 |       17 |     50% |27-36, 42-58 |
+| src/xngin/cli/commands/databases.py                                                |      103 |       60 |     42% |42-54, 59-63, 68-85, 94-117, 132-139, 144-154, 169-180 |
+| src/xngin/cli/commands/test\_create\_testing\_dwh\_bigquery.py                     |       34 |       17 |     50% |31-40, 46-62 |
 | src/xngin/cli/common.py                                                            |       42 |        4 |     90% |34-35, 64, 67 |
 | src/xngin/cli/main.py                                                              |      188 |      130 |     31% |40-45, 51-59, 103-110, 125-138, 151-161, 165-168, 226-277, 301-312, 323-324, 332-333, 340-402, 425-463, 467 |
 | src/xngin/db\_extensions/custom\_functions.py                                      |       29 |        2 |     93% |    35, 55 |
@@ -122,9 +123,9 @@
 | src/xngin/xsecrets/secretservice.py                                                |       64 |        7 |     89% |37, 45-46, 51-52, 104, 126 |
 | src/xngin/xsecrets/test\_gcp\_kms\_provider.py                                     |      103 |       26 |     75% |40-42, 170-175, 182-189, 195-199, 206, 213-224 |
 | src/xngin/xsecrets/test\_nacl\_provider.py                                         |       48 |        1 |     98% |        25 |
-| **TOTAL**                                                                          | **25377** | **1271** | **95%** |           |
+| **TOTAL**                                                                          | **25444** | **1285** | **95%** |           |
 
-133 files skipped due to complete coverage.
+134 files skipped due to complete coverage.
 
 
 ## Setup coverage badge
