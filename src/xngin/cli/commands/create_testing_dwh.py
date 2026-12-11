@@ -313,10 +313,10 @@ def _load_redshift(source: _Source, dest: _Dest, *, bucket: str | None, iam_role
     ):
         ddl = _get_ddl_magic(source, dest, "redshift")
         _drop_and_create(cur, dest, ddl)
-        key = source.path.name
+        key = f"create-testing-dwh/{uuid.uuid7().hex}/{source.path.name}"
         print(f"Uploading to s3://{bucket}/{key}...")
         s3 = boto3.client("s3")
-        s3.upload_file(source.path, bucket, f"{key}")
+        s3.upload_file(source.path, bucket, key)
         try:
             print("Loading...")
             compression_hint = "ZSTD" if source.is_compressed else ""

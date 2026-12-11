@@ -92,12 +92,12 @@ def safe_resolve_testing_mode():
 def fixture_without_cloud_dev_warehouses(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keeps tests other than integration tests from reaching the cloud warehouses a developer's environment names.
 
-    A dev environment's first user gets a data source for each warehouse that XNGIN_DEVDWH_GCP_BIGQUERY_DSN and
-    XNGIN_DEVDWH_AWS_REDSHIFT_DSN name, which would make tests that create a first user depend on them.
+    A dev environment's first user gets a data source for each warehouse that XNGIN_DEVDWH_GCP_BQ_DSN and
+    XNGIN_DEVDWH_AWS_RS_DSN name, which would make tests that create a first user depend on them.
     """
     if request.node.get_closest_marker("integration") is None:
-        monkeypatch.setattr(flags, "XNGIN_DEVDWH_GCP_BIGQUERY_DSN", "")
-        monkeypatch.setattr(flags, "XNGIN_DEVDWH_AWS_REDSHIFT_DSN", "")
+        monkeypatch.setattr(flags, "XNGIN_DEVDWH_GCP_BQ_DSN", "")
+        monkeypatch.setattr(flags, "XNGIN_DEVDWH_AWS_RS_DSN", "")
 
 
 @pytest.fixture(scope="session", autouse=True)

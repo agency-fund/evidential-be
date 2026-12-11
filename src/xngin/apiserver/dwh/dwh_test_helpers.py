@@ -3,14 +3,15 @@ from datetime import date, datetime
 from typing import NamedTuple
 
 import pytest
-from sqlalchemy import Table, create_engine
+from sqlalchemy import Engine, Table, create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, mapped_column
 from sqlalchemy.types import Boolean, Date, DateTime, Float, Integer, String
 
-from xngin.apiserver.dwh.dwh_utils import extra_engine_setup
+from xngin.apiserver.certs import get_amazon_trust_ca_bundle_path
+from xngin.apiserver.dwh.dwh_utils import extra_engine_setup, pg_quote
 from xngin.apiserver.settings import SA_LOGGER_NAME_FOR_DWH
 from xngin.apiserver.testing.helpers import DbType, get_queries_test_uri
-from xngin.apiserver.testing.pg_helpers import create_empty_test_database_pg
+from xngin.apiserver.testing.pg_helpers import create_empty_test_database_pg, with_name_suffix
 
 
 class Base(DeclarativeBase):
@@ -176,9 +177,28 @@ class Case:
         return " and ".join([f"{f.field_name} {f.relation.name} {f.value}" for f in self.filters])
 
 
+def _use_schema(engine: Engine, schema: str):
+    """Makes every connection of engine resolve unqualified table names in schema."""
+
+    @event.listens_for(engine, "connect", insert=True)
+    def set_search_path(dbapi_connection, _connection_record):
+        # Autocommit keeps the setting when the pool rolls the connection back.
+        existing_autocommit = dbapi_connection.autocommit
+        dbapi_connection.autocommit = True
+        try:
+            with dbapi_connection.cursor() as cursor:
+                cursor.execute(f"SET search_path TO {pg_quote(schema)}")
+        finally:
+            dbapi_connection.autocommit = existing_autocommit
+
+
 @pytest.fixture(name="queries_dwh_engine", scope="module")
 def fixture_queries_dwh_engine():
-    """Yield a SQLAlchemy engine for DWH query tests."""
+    """Yield a SQLAlchemy engine for DWH query tests.
+
+    Redshift is unique: A Redshift is one database for every run and worker, so its tables are created in a schema of
+    their own, which is dropped afterwards.
+    """
     test_db = get_queries_test_uri()
     if test_db.db_type == DbType.PG:
         create_empty_test_database_pg(test_db.connect_url)
@@ -187,11 +207,24 @@ def fixture_queries_dwh_engine():
         test_db.connect_url,
         logging_name=SA_LOGGER_NAME_FOR_DWH,
         execution_options={"logging_token": "dwh"},
+        # Redshift connections verify the server against Amazon's CA bundle, as data sources do (see
+        # Dsn.to_sqlalchemy_url), rather than whatever ~/.postgresql/root.crt holds.
+        connect_args={"sslrootcert": get_amazon_trust_ca_bundle_path()} if test_db.db_type == DbType.RS else {},
     )
     extra_engine_setup(engine)
+    # Redshift stores the schema's name in lowercase.
+    schema = with_name_suffix("queries").lower() if test_db.db_type == DbType.RS else None
     try:
+        if schema:
+            with engine.begin() as conn:
+                conn.execute(text(f"CREATE SCHEMA {pg_quote(schema)}"))
+            engine.dispose()
+            _use_schema(engine, schema)
         yield engine
     finally:
+        if schema:
+            with engine.begin() as conn:
+                conn.execute(text(f"DROP SCHEMA IF EXISTS {pg_quote(schema)} CASCADE"))
         engine.dispose()
 
 

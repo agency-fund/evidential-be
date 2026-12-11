@@ -1,7 +1,9 @@
-"""`create-database` and `drop-database` commands, and the database creation helper other commands share."""
+"""`create-database`, `drop-database` and `drop-leftover-schemas` commands, and the database creation helper other
+commands share."""
 
 import contextlib
 from collections.abc import Generator
+from datetime import UTC, datetime
 from typing import Annotated
 
 import psycopg
@@ -12,7 +14,7 @@ import sqlalchemy
 import typer
 
 from xngin.apiserver.dwh import dwh_utils
-from xngin.cli.common import CLI_DB_APPLICATION_NAME, console, fail
+from xngin.cli.common import CLI_DB_APPLICATION_NAME, cli_engine, console, fail
 
 # CREATE DATABASE and DROP DATABASE cannot run against the database they operate on, so they are issued against a
 # database that reliably exists: "postgres" on Postgres, and "dev" on Redshift, which has no "postgres" database.
@@ -178,6 +180,38 @@ def drop_database(
                 _drop_database(conn, name)
 
 
+def drop_leftover_schemas(
+    dsn: Annotated[
+        str,
+        typer.Option(help="The SQLAlchemy URL of the Postgres or Redshift database whose schemas to examine."),
+    ],
+):
+    """Drops the schemas that test runs created in a shared warehouse more than a day after their run started.
+
+    Tests that share a warehouse, such as CI's Redshift, create schemas whose names end with their run's suffix (see
+    xngin.apiserver.testing.pg_helpers.with_name_suffix) and drop them when they finish. This drops the schemas of runs
+    that never finished, such as cancelled CI runs. No test run lasts a day, so a schema that old is no longer in use.
+    """
+    # Imported here because the testing package is not needed by the other commands.
+    from xngin.apiserver.testing.pg_helpers import is_leftover  # noqa: PLC0415
+
+    url = sqlalchemy.make_url(dsn)
+    if not dwh_utils.is_postgres(url):
+        fail("the DSN must name a Postgres or Redshift database.", code=2)
+    engine = cli_engine(url)
+    now = datetime.now(UTC)
+    try:
+        with engine.connect() as conn:
+            names = conn.execute(sqlalchemy.text("SELECT nspname FROM pg_namespace")).scalars().all()
+        for name in sorted(name for name in names if is_leftover(name, now)):
+            with engine.begin() as conn:
+                conn.execute(sqlalchemy.text(f"DROP SCHEMA IF EXISTS {dwh_utils.pg_quote(name)} CASCADE"))
+            console.print(f"Dropped schema [cyan]{name}[/cyan].")
+    finally:
+        engine.dispose()
+
+
 def register(app: typer.Typer) -> None:
     app.command()(create_database)
     app.command()(drop_database)
+    app.command(hidden=True)(drop_leftover_schemas)

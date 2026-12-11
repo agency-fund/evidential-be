@@ -205,10 +205,13 @@ def pg_create_table(
     qualified = pg_quote(schema, name)
     column_types = zip(astuple(columns), ("int", "float8", "text", "text"), strict=True)
     conn.execute(text(f"CREATE TABLE {qualified} ({', '.join(f'{pg_quote(c)} {t}' for c, t in column_types)})"))
-    conn.execute(
-        text(f"INSERT INTO {qualified} VALUES (:id, :metric, :segment, :cluster)"),  # noqa: S608
-        [dict(zip(("id", "metric", "segment", "cluster"), row, strict=True)) for row in rows],
-    )
+    values = ", ".join(f"(:id{i}, :metric{i}, :segment{i}, :cluster{i})" for i in range(len(rows)))
+    params = {
+        f"{key}{i}": value
+        for i, row in enumerate(rows)
+        for key, value in zip(("id", "metric", "segment", "cluster"), row, strict=True)
+    }
+    conn.execute(text(f"INSERT INTO {qualified} VALUES {values}"), params)  # noqa: S608
 
 
 def pg_dsn(driver: str, search_path: str | None) -> Dsn:

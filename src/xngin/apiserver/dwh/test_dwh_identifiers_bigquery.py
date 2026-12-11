@@ -27,7 +27,11 @@ from xngin.apiserver.testing.dwh_identifiers_helpers import (
     exercise_through_api,
     expect_unusable_table_name,
 )
-from xngin.apiserver.testing.helpers import GCP_CREDENTIALS_VAR, skip_unless_gcp_credentials
+from xngin.apiserver.testing.integration_env import (
+    GCP_BQ_LOCATION,
+    GCP_CREDENTIALS_VAR,
+    skip_unless_gcp_credentials,
+)
 
 pytestmark = [pytest.mark.integration, skip_unless_gcp_credentials]
 
@@ -42,7 +46,6 @@ NESTED_COLUMNS = Columns(id="id", metric="outer_rec.metric", segment="outer_rec.
 # each still reads as its field.
 COLLIDING_TABLE = "colliding"
 COLLIDING_COLUMNS = Columns(id="id", metric="m.value", segment="m.segment", cluster="c.value")
-BQ_LOCATION = "us-west1"
 
 
 def _bq_create_table_sql(qualified: str, columns: Columns, rows: list[tuple] = ROWS) -> str:
@@ -83,12 +86,12 @@ def fixture_bq_datasets() -> Iterator[tuple[BqDsn, str]]:
     credentials = service_account.Credentials.from_service_account_file(path)
     suffix = uuid.uuid4().hex[:12]
     configured, other = f"tablenames_{suffix}", f"tablenames_{suffix}_other"
-    with bigquery.Client(project=credentials.project_id, credentials=credentials, location=BQ_LOCATION) as client:
+    with bigquery.Client(project=credentials.project_id, credentials=credentials, location=GCP_BQ_LOCATION) as client:
         datasets = []
         try:
             for dataset_id in (configured, other):
                 dataset = bigquery.Dataset(f"{client.project}.{dataset_id}")
-                dataset.location = BQ_LOCATION
+                dataset.location = GCP_BQ_LOCATION
                 # A safety net in case teardown never runs.
                 dataset.default_table_expiration_ms = 24 * 60 * 60 * 1000
                 datasets.append(client.create_dataset(dataset))

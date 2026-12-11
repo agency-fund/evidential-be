@@ -77,6 +77,21 @@ def test_drop_leftovers_drops_day_old_databases_and_all_but_newest_templates():
 
 
 @pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("queries_20261022t120000_11111111_main", True),  # Started 25 hours ago.
+        ("dwh_tn_plain_20261022t120000_11111111_gw3", True),
+        ("queries_20261022t140000_22222222_main", False),  # Started 23 hours ago.
+        ("public", False),
+        ("queries_20261022t120000_main", False),  # Not a run's suffix.
+        ("queries_20261340t999999_11111111_main", False),  # Not a date and time.
+    ],
+)
+def test_is_leftover_only_matches_day_old_run_suffixes(name: str, expected: bool):
+    assert pg_helpers.is_leftover(name, datetime(2026, 10, 23, 13, 0, tzinfo=UTC)) is expected
+
+
+@pytest.mark.parametrize(
     ("database_url", "expected"),
     [
         ("", ""),

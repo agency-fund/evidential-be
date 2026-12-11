@@ -22,7 +22,7 @@ def test_a_misconfigured_cloud_warehouse_does_not_block_the_first_sign_in(
 ):
     delete_seeded_users(xngin_session)
     # Without ?credentials_path=, the bqstress data source cannot be created.
-    monkeypatch.setattr(flags, "XNGIN_DEVDWH_GCP_BIGQUERY_DSN", "bigquery://some-project/some_dataset")
+    monkeypatch.setattr(flags, "XNGIN_DEVDWH_GCP_BQ_DSN", "bigquery://some-project/some_dataset")
     assert stress_experiment_sample_size(aclient, PGSTRESS_DATASOURCE_NAME) == 40
     (organization,) = aclient.list_organizations().data.items
     datasources = aclient.list_organization_datasources(organization_id=organization.id).data.items

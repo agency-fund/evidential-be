@@ -202,7 +202,7 @@ def add_user(
             help="bigquery://<project>/<dataset>?credentials_path=<key file> of a BigQuery dataset holding the "
             "stress test table (see src/xngin/apiserver/testdata/README.md), to be added to the user's "
             "organization.",
-            envvar="XNGIN_DEVDWH_GCP_BIGQUERY_DSN",
+            envvar="XNGIN_DEVDWH_GCP_BQ_DSN",
         ),
     ] = None,
     redshift_dwh: Annotated[
@@ -210,7 +210,7 @@ def add_user(
         typer.Option(
             help="The SQLAlchemy URI of a Redshift database holding the stress test table (see "
             "src/xngin/apiserver/testdata/README.md), to be added to the user's organization.",
-            envvar="XNGIN_DEVDWH_AWS_REDSHIFT_DSN",
+            envvar="XNGIN_DEVDWH_AWS_RS_DSN",
         ),
     ] = None,
 ):

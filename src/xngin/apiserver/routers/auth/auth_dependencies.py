@@ -214,8 +214,8 @@ def _lookup_or_create(session: Session, principal: Principal, *, allow_signup: b
             session,
             user,
             flags.XNGIN_DEVDWH_DSN,
-            bigquery_dsn=flags.XNGIN_DEVDWH_GCP_BIGQUERY_DSN,
-            redshift_dsn=flags.XNGIN_DEVDWH_AWS_REDSHIFT_DSN,
+            bigquery_dsn=flags.XNGIN_DEVDWH_GCP_BQ_DSN,
+            redshift_dsn=flags.XNGIN_DEVDWH_AWS_RS_DSN,
         )
         session.commit()
         return user

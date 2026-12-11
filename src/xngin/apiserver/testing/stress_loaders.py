@@ -19,15 +19,17 @@ from xngin.apiserver.dwh import dwh_utils
 from xngin.apiserver.dwh.dwh_utils import pg_quote
 from xngin.apiserver.settings import BqDsn, Dsn, GcpServiceAccountFile
 from xngin.apiserver.testing import stress_dwh_def
-from xngin.apiserver.testing.helpers import GCP_CREDENTIALS_VAR
+from xngin.apiserver.testing.integration_env import (
+    AWS_BUCKET_VAR,
+    AWS_RS_DSN_VAR,
+    AWS_RS_IAM_ROLE_VAR,
+    GCP_BQ_LOCATION,
+    GCP_CREDENTIALS_VAR,
+)
 from xngin.apiserver.testing.pg_helpers import with_name_suffix
 from xngin.cli.commands.create_testing_dwh import create_testing_dwh
 
 TESTDATA = Path(__file__).resolve().parent.parent / "testdata"
-
-REDSHIFT_DSN_VAR = "XNGIN_DEVDWH_AWS_REDSHIFT_DSN"
-REDSHIFT_BUCKET_VAR = "XNGIN_DEVDWH_AWS_BUCKET"
-REDSHIFT_IAM_ROLE_VAR = "XNGIN_DEVDWH_AWS_REDSHIFT_IAM_ROLE"
 
 
 @contextmanager
@@ -62,9 +64,10 @@ def postgres_stress_schema(name: str) -> Generator[str]:
 def redshift_stress_schema(name: str) -> Generator[Dsn]:
     """Loads the Redshift stress test table into a new schema, yielding a Dsn whose search_path names it.
 
-    Needs the XNGIN_DEVDWH_AWS_* variables, and AWS credentials that may write to the bucket.
+    Needs the variables that integration_env.skip_unless_aws_redshift_loading checks, and AWS credentials that may
+    write to the bucket.
     """
-    dsn = os.environ[REDSHIFT_DSN_VAR]
+    dsn = os.environ[AWS_RS_DSN_VAR]
     schema = with_name_suffix(name)
     with _dropped_afterwards(dsn, schema):
         create_testing_dwh(
@@ -72,8 +75,8 @@ def redshift_stress_schema(name: str) -> Generator[Dsn]:
             src=TESTDATA / "stress_dwh.redshift.csv.zst",
             schema_name=schema,
             table_name=stress_dwh_def.REDSHIFT.table,
-            bucket=os.environ[REDSHIFT_BUCKET_VAR],
-            iam_role=os.environ[REDSHIFT_IAM_ROLE_VAR],
+            bucket=os.environ[AWS_BUCKET_VAR],
+            iam_role=os.environ[AWS_RS_IAM_ROLE_VAR],
         )
         # Redshift stores the schema's name in lowercase.
         yield Dsn.from_url(dsn).model_copy(update={"search_path": pg_quote(schema.lower())})
@@ -86,7 +89,7 @@ def bigquery_stress_dataset() -> Generator[BqDsn]:
     credentials = service_account.Credentials.from_service_account_file(path)
     with bigquery.Client(project=credentials.project_id, credentials=credentials) as client:
         dataset = bigquery.Dataset(f"{credentials.project_id}.stress_{uuid.uuid4().hex[:12]}")
-        dataset.location = "us-west1"
+        dataset.location = GCP_BQ_LOCATION
         # A safety net in case teardown never runs.
         dataset.default_table_expiration_ms = 24 * 60 * 60 * 1000
         client.create_dataset(dataset)

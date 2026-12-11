@@ -13,7 +13,11 @@ from google.cloud import bigquery
 from google.oauth2 import service_account
 
 from xngin.apiserver.testing import stress_dwh_def
-from xngin.apiserver.testing.helpers import GCP_CREDENTIALS_VAR, skip_unless_gcp_credentials
+from xngin.apiserver.testing.integration_env import (
+    GCP_BQ_LOCATION,
+    GCP_CREDENTIALS_VAR,
+    skip_unless_gcp_credentials,
+)
 from xngin.cli.commands.create_testing_dwh import (
     create_testing_dwh,
 )
@@ -28,7 +32,7 @@ def fixture_bigquery_dataset() -> Iterator[tuple[bigquery.Client, str]]:
     credentials = service_account.Credentials.from_service_account_file(path)
     with bigquery.Client(project=credentials.project_id, credentials=credentials) as client:
         dataset = bigquery.Dataset(f"{credentials.project_id}.create_testing_dwh_{uuid.uuid4().hex[:12]}")
-        dataset.location = "us-west1"
+        dataset.location = GCP_BQ_LOCATION
         client.create_dataset(dataset)
         try:
             yield client, dataset.dataset_id

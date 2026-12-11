@@ -52,10 +52,10 @@ XNGIN_DEVDWH_DSN = os.environ.get("XNGIN_DEVDWH_DSN", "")
 
 # Optional BigQuery warehouse for development and testing. This can use ?credentials_path= syntax; that gets
 # converted to inline credentials when creating a datasource. Used in integration tests.
-XNGIN_DEVDWH_GCP_BIGQUERY_DSN = os.environ.get("XNGIN_DEVDWH_GCP_BIGQUERY_DSN", "")
+XNGIN_DEVDWH_GCP_BQ_DSN = os.environ.get("XNGIN_DEVDWH_GCP_BQ_DSN", "")
 
 # Optional Redshift warehouse for development and testing. Used in integration tests.
-XNGIN_DEVDWH_AWS_REDSHIFT_DSN = os.environ.get("XNGIN_DEVDWH_AWS_REDSHIFT_DSN", "")
+XNGIN_DEVDWH_AWS_RS_DSN = os.environ.get("XNGIN_DEVDWH_AWS_RS_DSN", "")
 
 # Encoded service-account JSON needed for Google Sheets demo feature.
 GSHEETS_DEMO_CREDS_BASE64 = os.environ.get("GSHEETS_DEMO_CREDS_BASE64", "")

@@ -39,23 +39,23 @@ the schema is `stress schema`.
 The first user of a dev environment gets a data source for each warehouse holding the table, with a preassigned
 experiment on it:
 
-| Warehouse | Loading                                                                                                       | Data source                                            |
-| --------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Postgres  | `task bootstrap-dwh-database` loads it into the local testing DWH.                                            | "pgstress", always.                                    |
-| BigQuery  | `task bootstrap-cloud-dwh` loads every table in `warehouses.json`, if `XNGIN_DEVDWH_GCP_BIGQUERY_DSN` is set. | "bqstress", if `XNGIN_DEVDWH_GCP_BIGQUERY_DSN` is set. |
-| Redshift  | `task bootstrap-cloud-dwh` loads every table in `warehouses.json`, if `XNGIN_DEVDWH_AWS_REDSHIFT_DSN` is set. | "rsstress", if `XNGIN_DEVDWH_AWS_REDSHIFT_DSN` is set. |
+| Warehouse | Loading                                                                                                 | Data source                                      |
+| --------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Postgres  | `task bootstrap-dwh-database` loads it into the local testing DWH.                                      | "pgstress", always.                              |
+| BigQuery  | `task bootstrap-cloud-dwh` loads every table in `warehouses.json`, if `XNGIN_DEVDWH_GCP_BQ_DSN` is set. | "bqstress", if `XNGIN_DEVDWH_GCP_BQ_DSN` is set. |
+| Redshift  | `task bootstrap-cloud-dwh` loads every table in `warehouses.json`, if `XNGIN_DEVDWH_AWS_RS_DSN` is set. | "rsstress", if `XNGIN_DEVDWH_AWS_RS_DSN` is set. |
 
 To use BigQuery or Redshift, set these variables in `.env` before running `task bootstrap-cloud-dwh` and before the
 first sign-in (or `xngin-cli add-user`):
 
-- `XNGIN_DEVDWH_GCP_BIGQUERY_DSN`: `bigquery://<project>/<dataset>?credentials_path=<key file>`, naming an existing dataset
+- `XNGIN_DEVDWH_GCP_BQ_DSN`: `bigquery://<project>/<dataset>?credentials_path=<key file>`, naming an existing dataset
   that the service account whose key file it names can run jobs in and write to. The data source stores the key file's
   content.
-- `XNGIN_DEVDWH_AWS_REDSHIFT_DSN`:
+- `XNGIN_DEVDWH_AWS_RS_DSN`:
   `postgresql+psycopg2://<user>:<password>@<host>:5439/<database>?sslmode=verify-full`, for a user with a static
   password that may create schemas, such as the namespace's admin. It both loads the table and signs in for the data
   source. Percent-encode special characters in the user name and password.
 - `XNGIN_DEVDWH_AWS_BUCKET`: an S3 bucket that your AWS credentials can write to and delete from, for staging the
   CSV.
-- `XNGIN_DEVDWH_AWS_REDSHIFT_IAM_ROLE`: the ARN of an IAM role, associated with the Redshift namespace, that may read that
+- `XNGIN_DEVDWH_AWS_RS_IAM_ROLE`: the ARN of an IAM role, associated with the Redshift namespace, that may read that
   bucket.
