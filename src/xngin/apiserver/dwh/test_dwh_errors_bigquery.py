@@ -1,13 +1,7 @@
 """Integration tests that provoke real BigQuery errors and check how DwhSession reports them.
 
-Tests only run with ``-m integration`` and when these two variables are set:
-
-- XNGIN_DEVDWH_GCP_CREDENTIALS: a key for a service account in xngin-development-dc that can create and delete
-  datasets. Each module run creates its own dataset and deletes it afterwards.
-- XNGIN_DEVDWH_GCP_CREDENTIALS_RESTRICTED: a key for a second service account that holds only the BigQuery Job
-  User role in the project, so it can run jobs but cannot read any dataset. Only the permission tests need it.
-
-The jobs-denied case points the first account at a project it holds no role in, so it needs no further credentials.
+The BigQuery tests use pytestmark to conditionally run only when running integration tests (`-m integration`) and
+when the XNGIN_DEVDWH_GCP_CREDENTIALS{_RESTRICTED,} variables are set.
 """
 
 import json
@@ -40,37 +34,32 @@ from xngin.apiserver.exceptions_common import (
     DwhPermissionDeniedError,
 )
 from xngin.apiserver.settings import BqDsn, GcpServiceAccountFile
-
-# Skips an integration test when no service account key is available.
-skip_unless_bq_available = pytest.mark.skipif(
-    not os.environ.get("XNGIN_DEVDWH_GCP_CREDENTIALS"),
-    reason="XNGIN_DEVDWH_GCP_CREDENTIALS is required for BigQuery integration tests",
+from xngin.apiserver.testing.integration_env import (
+    GCP_BQ_LOCATION,
+    GCP_CREDENTIALS_RESTRICTED_VAR,
+    GCP_CREDENTIALS_VAR,
+    skip_unless_gcp_credentials,
+    skip_unless_gcp_restricted_credentials,
 )
 
-# Skips a permission test when the restricted account's key is not available.
-skip_unless_bq_restricted_available = pytest.mark.skipif(
-    not os.environ.get("XNGIN_DEVDWH_GCP_CREDENTIALS_RESTRICTED"),
-    reason="XNGIN_DEVDWH_GCP_CREDENTIALS_RESTRICTED is required for BigQuery permission tests",
-)
+pytestmark = [pytest.mark.integration, skip_unless_gcp_credentials]
 
 # A public project the test accounts hold no role in, so creating a query job there is denied.
 PROJECT_WITHOUT_JOB_ACCESS = "bigquery-public-data"
 DATASET_WITHOUT_JOB_ACCESS = "samples"
 
-# Matches the location CI creates its BigQuery test datasets in.
-LOCATION = "us-west1"
 TABLE = "participants"
 
 
 @pytest.fixture(name="credentials_path", scope="module")
 def fixture_credentials_path() -> str:
-    return os.environ["XNGIN_DEVDWH_GCP_CREDENTIALS"]
+    return os.environ[GCP_CREDENTIALS_VAR]
 
 
 @pytest.fixture(name="bq_client", scope="module")
 def fixture_bq_client(credentials_path: str) -> Iterator[bigquery.Client]:
     credentials = service_account.Credentials.from_service_account_file(credentials_path)
-    with bigquery.Client(project=credentials.project_id, credentials=credentials, location=LOCATION) as client:
+    with bigquery.Client(project=credentials.project_id, credentials=credentials, location=GCP_BQ_LOCATION) as client:
         yield client
 
 
@@ -80,7 +69,7 @@ def fixture_bq_dsn(credentials_path: str, bq_client: bigquery.Client) -> Iterato
     client = bq_client
     dataset_id = f"dwherrors_{uuid.uuid4().hex[:12]}"
     dataset = bigquery.Dataset(f"{client.project}.{dataset_id}")
-    dataset.location = LOCATION
+    dataset.location = GCP_BQ_LOCATION
     # A safety net in case teardown never runs.
     dataset.default_table_expiration_ms = 24 * 60 * 60 * 1000
     client.create_dataset(dataset)
@@ -102,7 +91,7 @@ def fixture_restricted_bq_dsn(bq_dsn: BqDsn) -> BqDsn:
     return bq_dsn.model_copy(
         update={
             "credentials": GcpServiceAccountFile(
-                type="serviceaccountfile", path=os.environ["XNGIN_DEVDWH_GCP_CREDENTIALS_RESTRICTED"]
+                type="serviceaccountfile", path=os.environ[GCP_CREDENTIALS_RESTRICTED_VAR]
             )
         }
     )
@@ -137,8 +126,6 @@ def _assert_undecorated(dwh_message: str | None) -> None:
     assert "[parameters:" not in dwh_message
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 def test_an_existing_table_inspects_and_is_readable(bq_dsn: BqDsn):
     with DwhSession.open(bq_dsn) as dwh:
         sa_table = dwh.inspect_table(TABLE)
@@ -146,8 +133,6 @@ def test_an_existing_table_inspects_and_is_readable(bq_dsn: BqDsn):
         dwh.check_table_readable(TABLE)
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 def test_reflecting_a_missing_table_names_it(bq_dsn: BqDsn):
     with DwhSession.open(bq_dsn) as dwh, pytest.raises(CannotFindTableError) as excinfo:
         dwh.inspect_table("no_such_table")
@@ -158,8 +143,6 @@ def test_reflecting_a_missing_table_names_it(bq_dsn: BqDsn):
     )
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 def test_the_readability_probe_reports_a_missing_table(bq_dsn: BqDsn):
     """The dry run answers with a NotFound whose message is prefixed with the request method and URL."""
     with DwhSession.open(bq_dsn) as dwh, pytest.raises(CannotFindTableError) as excinfo:
@@ -171,8 +154,6 @@ def test_the_readability_probe_reports_a_missing_table(bq_dsn: BqDsn):
     assert f"{bq_dsn.project_id}:{bq_dsn.dataset_id}.no_such_table" in excinfo.value.dwh_message
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 def test_a_query_against_a_missing_table_names_it(bq_dsn: BqDsn):
     """Through the DB-API, where the Google exception is wrapped in a DatabaseError without a cause."""
     with DwhSession.open(bq_dsn) as dwh, pytest.raises(CannotFindTableError) as excinfo:
@@ -189,8 +170,6 @@ def test_a_query_against_a_missing_table_names_it(bq_dsn: BqDsn):
     assert f"{bq_dsn.project_id}:{bq_dsn.dataset_id}.no_such_table" in excinfo.value.dwh_message
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 def test_a_query_against_a_missing_column_names_it(bq_dsn: BqDsn):
     with DwhSession.open(bq_dsn) as dwh, pytest.raises(DwhColumnNotFoundError) as excinfo:
         dwh._on_worker(
@@ -207,8 +186,6 @@ def test_a_query_against_a_missing_column_names_it(bq_dsn: BqDsn):
     assert excinfo.value.dwh_message.startswith("Unrecognized name: no_such_column")
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 @pytest.mark.parametrize("failure", ["missing-table", "column-suggestion", "type-mismatch"])
 def test_failed_jobs_use_real_sdk_messages(bq_dsn: BqDsn, bq_client: bigquery.Client, failure: str):
     """Submit jobs so the SDK adds its real location/job footer, rather than fabricating the message format."""
@@ -249,14 +226,10 @@ def test_failed_jobs_use_real_sdk_messages(bq_dsn: BqDsn, bq_client: bigquery.Cl
         assert classify_dwh_error(error, bq_dsn) is None
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
-@skip_unless_bq_restricted_available
+@skip_unless_gcp_restricted_credentials
 def test_permission_hint_uses_the_denied_table_instead_of_the_configured_dataset(restricted_bq_dsn: BqDsn):
     """A fully qualified table can name a different project/dataset from the data source's defaults."""
-    credentials = service_account.Credentials.from_service_account_file(
-        os.environ["XNGIN_DEVDWH_GCP_CREDENTIALS_RESTRICTED"]
-    )
+    credentials = service_account.Credentials.from_service_account_file(os.environ[GCP_CREDENTIALS_RESTRICTED_VAR])
     with (
         bigquery.Client(project=restricted_bq_dsn.project_id, credentials=credentials) as client,
         pytest.raises(google.api_core.exceptions.Forbidden) as excinfo,
@@ -268,8 +241,6 @@ def test_permission_hint_uses_the_denied_table_instead_of_the_configured_dataset
     _assert_permission_denied(error, restricted_bq_dsn)
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 def test_a_missing_dataset_is_reported_as_a_missing_database(bq_dsn: BqDsn):
     missing = bq_dsn.model_copy(update={"dataset_id": f"{bq_dsn.dataset_id}_missing"})
     with DwhSession.open(missing) as dwh:
@@ -286,8 +257,6 @@ def test_a_missing_dataset_is_reported_as_a_missing_database(bq_dsn: BqDsn):
     assert f"{missing.project_id}:{missing.dataset_id}" in excinfo.value.dwh_message
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 def test_a_key_that_google_rejects_is_an_authentication_error(bq_dsn: BqDsn, credentials_path: str, tmp_path: Path):
     """A well-formed key file whose private key does not belong to the service account fails at token refresh."""
     key = json.loads(Path(credentials_path).read_text())
@@ -316,9 +285,7 @@ def test_a_key_that_google_rejects_is_an_authentication_error(bq_dsn: BqDsn, cre
     assert excinfo.value.dwh_message == cause.args[0].strip().splitlines()[0]
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
-@skip_unless_bq_restricted_available
+@skip_unless_gcp_restricted_credentials
 def test_an_account_without_dataset_access_cannot_reflect_the_table(restricted_bq_dsn: BqDsn):
     """Reflection asks for the table directly, so the denial arrives raw rather than through the DB-API."""
     with DwhSession.open(restricted_bq_dsn) as dwh, pytest.raises(DwhPermissionDeniedError) as excinfo:
@@ -326,18 +293,14 @@ def test_an_account_without_dataset_access_cannot_reflect_the_table(restricted_b
     _assert_permission_denied(excinfo.value, restricted_bq_dsn)
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
-@skip_unless_bq_restricted_available
+@skip_unless_gcp_restricted_credentials
 def test_an_account_without_dataset_access_fails_the_readability_probe(restricted_bq_dsn: BqDsn):
     with DwhSession.open(restricted_bq_dsn) as dwh, pytest.raises(DwhPermissionDeniedError) as excinfo:
         dwh.check_table_readable(TABLE)
     _assert_permission_denied(excinfo.value, restricted_bq_dsn)
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
-@skip_unless_bq_restricted_available
+@skip_unless_gcp_restricted_credentials
 def test_an_account_without_dataset_access_cannot_query_the_table(restricted_bq_dsn: BqDsn):
     with DwhSession.open(restricted_bq_dsn) as dwh, pytest.raises(DwhPermissionDeniedError) as excinfo:
         dwh._on_worker(
@@ -349,9 +312,7 @@ def test_an_account_without_dataset_access_cannot_query_the_table(restricted_bq_
     _assert_permission_denied(excinfo.value, restricted_bq_dsn)
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
-@skip_unless_bq_restricted_available
+@skip_unless_gcp_restricted_credentials
 def test_an_account_without_dataset_access_sees_no_tables(restricted_bq_dsn: BqDsn):
     """Not an error: sqlalchemy-bigquery lists only the datasets the account can see, so, as with a misspelled
     dataset, a misconfigured account reports no tables and the denial surfaces once a table is involved."""
@@ -359,8 +320,6 @@ def test_an_account_without_dataset_access_sees_no_tables(restricted_bq_dsn: BqD
         assert dwh.list_tables() == []
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 def test_an_account_that_cannot_run_jobs_in_the_project_is_told_which_role_it_needs(bq_dsn: BqDsn):
     """The public dataset is readable by anyone, but query jobs are created in the configured project."""
     elsewhere = bq_dsn.model_copy(
@@ -382,8 +341,6 @@ def test_an_account_that_cannot_run_jobs_in_the_project_is_told_which_role_it_ne
     assert PROJECT_WITHOUT_JOB_ACCESS in excinfo.value.dwh_message
 
 
-@pytest.mark.integration
-@skip_unless_bq_available
 @pytest.mark.parametrize(
     ("statement", "parameters", "sensitive_value"),
     [

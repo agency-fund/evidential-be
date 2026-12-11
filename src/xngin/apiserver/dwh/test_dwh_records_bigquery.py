@@ -13,7 +13,7 @@ from xngin.apiserver.settings import BqDsn
 from xngin.apiserver.testing import stress_dwh_def
 from xngin.apiserver.testing.admin_api_client import AdminAPIClient
 from xngin.apiserver.testing.dwh_identifiers_helpers import create_datasource
-from xngin.apiserver.testing.helpers import skip_unless_gcp_credentials
+from xngin.apiserver.testing.integration_env import skip_unless_gcp_credentials
 from xngin.apiserver.testing.stress_loaders import bigquery_stress_dataset
 
 pytestmark = [pytest.mark.integration, skip_unless_gcp_credentials]

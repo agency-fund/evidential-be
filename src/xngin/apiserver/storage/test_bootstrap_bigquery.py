@@ -11,12 +11,8 @@ from sqlalchemy.orm import Session
 from xngin.apiserver import flags
 from xngin.apiserver.storage.bootstrap import BQSTRESS_DATASOURCE_NAME
 from xngin.apiserver.testing.admin_api_client import AdminAPIClient
-from xngin.apiserver.testing.helpers import (
-    GCP_CREDENTIALS_VAR,
-    delete_seeded_users,
-    skip_unless_gcp_credentials,
-    stress_experiment_sample_size,
-)
+from xngin.apiserver.testing.helpers import delete_seeded_users, stress_experiment_sample_size
+from xngin.apiserver.testing.integration_env import GCP_CREDENTIALS_VAR, skip_unless_gcp_credentials
 from xngin.apiserver.testing.stress_loaders import bigquery_stress_dataset
 
 

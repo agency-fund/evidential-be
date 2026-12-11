@@ -1,8 +1,7 @@
 """Tests of the table, schema and column names a data source can use, through the admin API, against a real
 Redshift.
 
-They are marked integration and need XNGIN_DEVDWH_AWS_REDSHIFT_DSN: a Redshift user that may create schemas, with
-sslmode=verify-full.
+They are marked integration and need XNGIN_DEVDWH_AWS_REDSHIFT_DSN (see integration_env).
 """
 
 import os
@@ -26,31 +25,29 @@ from xngin.apiserver.testing.dwh_identifiers_helpers import (
     pg_identifier_schemas,
     with_name_suffix,
 )
+from xngin.apiserver.testing.integration_env import AWS_RS_DSN_VAR, skip_unless_aws_redshift
 
 # These tests run with case-sensitive identifiers off, Redshift's default: it stores and lists every name in lowercase,
 # so they read the lowercase names, and check that a mixed-case spelling still resolves.
 
-REDSHIFT_DSN_VAR = "XNGIN_DEVDWH_AWS_REDSHIFT_DSN"
 REDSHIFT_QUOTED_COLUMNS = Columns(**{key: name.lower() for key, name in asdict(PG_QUOTED_COLUMNS).items()})
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.skipif(
-        not os.environ.get(REDSHIFT_DSN_VAR), reason=f"{REDSHIFT_DSN_VAR} is required for Redshift integration tests"
-    ),
+    skip_unless_aws_redshift,
     pytest.mark.usefixtures("redshift_schemas", "real_dns"),
 ]
 
 
 def _redshift_dsn(schema: str) -> Dsn:
     """The test Redshift, with a search_path naming schema as Redshift stores it: in lowercase."""
-    dsn: Dsn = Dsn.from_url(os.environ[REDSHIFT_DSN_VAR])
+    dsn: Dsn = Dsn.from_url(os.environ[AWS_RS_DSN_VAR])
     return dsn.model_copy(update={"search_path": pg_quote(with_name_suffix(schema).lower())})
 
 
 @pytest.fixture(name="redshift_schemas", scope="module")
 def fixture_redshift_schemas() -> Iterator[None]:
-    with pg_identifier_schemas(Dsn.from_url(os.environ[REDSHIFT_DSN_VAR])):
+    with pg_identifier_schemas(Dsn.from_url(os.environ[AWS_RS_DSN_VAR])):
         yield
 
 
