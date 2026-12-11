@@ -1,16 +1,18 @@
 """Context manager for data warehouse connections."""
 
+import itertools
 from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Self
+from typing import Any, Self
 
+import numpy as np
 import sqlalchemy
 from google.cloud import bigquery
 from google.cloud.bigquery import dbapi as bigquery_dbapi
 from loguru import logger
-from sqlalchemy import ColumnElement, Engine, Inspector, event, text
+from sqlalchemy import Engine, Inspector, event, text
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.engine.row import RowMapping
 from sqlalchemy.exc import NoSuchTableError
@@ -29,6 +31,7 @@ from xngin.apiserver.exceptions_common import (
     DwhDatabaseDoesNotExistError,
     DwhError,
     DwhTimeoutError,
+    LateValidationError,
     UnsupportedTableNameError,
 )
 from xngin.apiserver.routers.common_api_types import DesignSpecMetricRequest, Filter
@@ -42,6 +45,12 @@ from xngin.apiserver.settings import (
     GoogleSheetsDsn,
 )
 from xngin.ops.threads import ThreadTimeout, timeout_thread
+
+# More distinct values than this suggests the cluster column doesn't group participants (e.g. it's a unique ID).
+MAX_ELIGIBLE_CLUSTERS = 50_000
+# Each cluster ID could be one query parameter so we batch conservatively to avoid large IN(...) or equivalent
+# expressions.
+CLUSTER_ID_BATCH_SIZE = 9_000
 
 
 def _safe_url(url: sqlalchemy.engine.url.URL) -> sqlalchemy.engine.url.URL:
@@ -415,24 +424,6 @@ class DwhSession:
         """
         self._on_worker("checking that a table is readable", self._check_table_readable_blocking, table_name)
 
-    def _get_result_blocking(
-        self,
-        table_name: str,
-        filters: list[Filter],
-        compose_query: Callable[[sqlalchemy.Table, list[ColumnElement]], sqlalchemy.Select],
-        use_sa_autoload: bool | None = None,
-    ) -> GetParticipantsResult:
-        """Inspects ``table_name``, runs the query built by ``compose_query``, and wraps the resulting rows.
-
-        ``compose_query`` receives the inspected table and the SQLAlchemy-translated ``filters`` and returns
-        the query to execute. Both individual-level and cluster-level sampling paths provide their
-        custom composer while sharing remaining logic.
-        """
-        sa_table = self._inspect_table_blocking(table_name, use_sa_autoload=use_sa_autoload)
-        sqla_filters = query_constructors.create_query_filters(sa_table, filters)
-        participants = self._session.execute(compose_query(sa_table, sqla_filters)).all()
-        return GetParticipantsResult(sa_table=sa_table, participants=list(participants))
-
     def _get_participants_blocking(
         self,
         table_name: str,
@@ -441,12 +432,11 @@ class DwhSession:
         n: int,
         use_sa_autoload: bool | None = None,
     ) -> GetParticipantsResult:
-        return self._get_result_blocking(
-            table_name,
-            filters,
-            lambda sa_table, sqla_filters: query_constructors.compose_query(sa_table, select_columns, sqla_filters, n),
-            use_sa_autoload,
-        )
+        sa_table = self._inspect_table_blocking(table_name, use_sa_autoload=use_sa_autoload)
+        sqla_filters = query_constructors.create_query_filters(sa_table, filters)
+        query = query_constructors.compose_query(sa_table, select_columns, sqla_filters, n)
+        participants = self._session.execute(query).all()
+        return GetParticipantsResult(sa_table=sa_table, participants=list(participants))
 
     def _get_clusters_blocking(
         self,
@@ -455,20 +445,40 @@ class DwhSession:
         filters: list[Filter],
         desired_n_clusters: int,
         cluster_key: str,
+        random_state: int | None,
         use_sa_autoload: bool | None = None,
     ) -> GetParticipantsResult:
-        return self._get_result_blocking(
-            table_name,
-            filters,
-            lambda sa_table, sqla_filters: query_constructors.compose_cluster_query(
-                sa_table,
-                select_columns | {cluster_key},
-                sqla_filters,
-                desired_n_clusters,
-                cluster_key,
-            ),
-            use_sa_autoload,
-        )
+        sa_table = self._inspect_table_blocking(table_name, use_sa_autoload=use_sa_autoload)
+        sqla_filters = query_constructors.create_query_filters(sa_table, filters)
+
+        # Sample the clusters in Python rather than with ORDER BY RANDOM() in SQL: a warehouse may evaluate a
+        # subquery containing a random function more than once (BigQuery calls these "volatile" subqueries), which
+        # would mix different samples. The eligible clusters come back ordered, so the sample depends only on
+        # random_state.
+        eligible_query = query_constructors.compose_eligible_clusters_query(sa_table, sqla_filters, cluster_key)
+        # Fetch one more than the cap so we can tell when it is exceeded without reading every cluster.
+        eligible_ids = [
+            row.cluster_key for row in self._session.execute(eligible_query.limit(MAX_ELIGIBLE_CLUSTERS + 1))
+        ]
+        if len(eligible_ids) > MAX_ELIGIBLE_CLUSTERS:
+            raise LateValidationError(
+                f"Cannot sample clusters because cluster_key {cluster_key!r} has more than {MAX_ELIGIBLE_CLUSTERS:,} "
+                "distinct values among eligible participants. Choose a column that groups participants into fewer "
+                "clusters, or contact the Evidential team to raise this limit."
+            )
+        if not eligible_ids:
+            return GetParticipantsResult(sa_table=sa_table, participants=[])
+        rng = np.random.default_rng(random_state)
+        sampled_indexes = rng.choice(len(eligible_ids), size=min(desired_n_clusters, len(eligible_ids)), replace=False)
+        sampled_ids = [eligible_ids[i] for i in sampled_indexes]
+
+        participants: list[sqlalchemy.Row[Any]] = []
+        for batch in itertools.batched(sampled_ids, CLUSTER_ID_BATCH_SIZE, strict=False):
+            members_query = query_constructors.compose_cluster_members_query(
+                sa_table, select_columns | {cluster_key}, sqla_filters, cluster_key, batch
+            )
+            participants.extend(self._session.execute(members_query).all())
+        return GetParticipantsResult(sa_table=sa_table, participants=participants)
 
     def get_participants(
         self,
@@ -511,12 +521,14 @@ class DwhSession:
         filters: list[Filter],
         desired_n_clusters: int,
         cluster_key: str,
+        random_state: int | None = None,
         use_sa_autoload: bool | None = None,
     ) -> GetParticipantsResult:
         """Get participants from a random sample of clusters.
 
         The random sample is taken over distinct values of ``cluster_key`` after applying ``filters``.
-        Returned participants are the filtered rows belonging to the sampled clusters.
+        Returned participants are the filtered rows belonging to the sampled clusters. The same ``random_state``
+        and eligible clusters always yield the same sample.
 
         Caveats documented on inspect_table() apply to the returned Table.
 
@@ -526,10 +538,14 @@ class DwhSession:
             filters: Filter conditions to apply before sampling clusters and fetching participants
             desired_n_clusters: Number of clusters to sample
             cluster_key: Column containing cluster identifiers
+            random_state: Seed for choosing the clusters. If None, the choice is not reproducible.
             use_sa_autoload: When true, use SQLAlchemy reflection. If None, uses config default.
 
         Returns:
             GetParticipantsResult containing both the SQLAlchemy table and participant query results
+
+        Raises:
+            LateValidationError: If more than MAX_ELIGIBLE_CLUSTERS clusters have a row matching ``filters``.
         """
         return self._on_worker(
             "sampling clusters",
@@ -539,6 +555,7 @@ class DwhSession:
             filters,
             desired_n_clusters,
             cluster_key,
+            random_state,
             use_sa_autoload,
         )
 

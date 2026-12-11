@@ -6,6 +6,7 @@ import sqlalchemy
 from sqlalchemy import text
 
 from xngin.apiserver import flags
+from xngin.apiserver.dwh import dwh_session, query_constructors
 from xngin.apiserver.dwh.dwh_errors import HINT_CHECK_SEARCH_PATH
 from xngin.apiserver.dwh.dwh_session import DwhSession
 from xngin.apiserver.exceptions_common import (
@@ -13,7 +14,9 @@ from xngin.apiserver.exceptions_common import (
     DwhConfigurationError,
     DwhPermissionDeniedError,
     DwhTimeoutError,
+    LateValidationError,
 )
+from xngin.apiserver.routers.common_api_types import Filter, Relation
 from xngin.apiserver.settings import Dsn
 from xngin.apiserver.testing.testing_dwh_def import TESTING_DWH_TABLE_NAME
 
@@ -167,6 +170,95 @@ def test_a_table_is_reflected_once_per_block(dwh_config, mocker):
     with DwhSession.open(dwh_config) as dwh:
         assert dwh.inspect_table(TESTING_DWH_TABLE_NAME) is not first
     assert reflect.call_count == 2
+
+
+# The table has more ids than MAX_ELIGIBLE_CLUSTERS, so tests using id as the cluster key sample from a subset.
+FIRST_1000_IDS = Filter(field_name="id", relation=Relation.BETWEEN, value=[1, 1000])
+
+
+def test_the_same_seed_samples_the_same_clusters(dwh_config):
+    def sample(random_state: int) -> list[int]:
+        with DwhSession.open(dwh_config) as dwh:
+            result = dwh.get_clusters_of_participants(
+                TESTING_DWH_TABLE_NAME,
+                select_columns={"id"},
+                filters=[FIRST_1000_IDS],
+                desired_n_clusters=5,
+                cluster_key="id",
+                random_state=random_state,
+            )
+        return sorted(row.id for row in result.participants)
+
+    first = sample(42)
+    assert len(first) == 5
+    assert sample(42) == first
+    assert sample(7) != first
+
+
+def test_sampling_clusters_splits_the_cluster_ids_into_batches(dwh_config, mocker):
+    def sample() -> list[int]:
+        with DwhSession.open(dwh_config) as dwh:
+            result = dwh.get_clusters_of_participants(
+                TESTING_DWH_TABLE_NAME,
+                select_columns={"id"},
+                filters=[FIRST_1000_IDS],
+                desired_n_clusters=5,
+                cluster_key="id",
+                random_state=42,
+            )
+        return sorted(row.id for row in result.participants)
+
+    unbatched = sample()
+    mocker.patch.object(dwh_session, "CLUSTER_ID_BATCH_SIZE", 2)
+    compose = mocker.spy(query_constructors, "compose_cluster_members_query")
+
+    assert sample() == unbatched
+    assert [len(call.args[4]) for call in compose.call_args_list] == [2, 2, 1]
+
+
+def test_sampling_clusters_fails_when_too_many_clusters_are_eligible(dwh_config, mocker):
+    mocker.patch.object(dwh_session, "MAX_ELIGIBLE_CLUSTERS", 3)
+    with (
+        pytest.raises(LateValidationError, match="cluster_key 'id' has more than 3 distinct values"),
+        DwhSession.open(dwh_config) as dwh,
+    ):
+        dwh.get_clusters_of_participants(
+            TESTING_DWH_TABLE_NAME,
+            select_columns={"id"},
+            filters=[],
+            desired_n_clusters=1,
+            cluster_key="id",
+            random_state=42,
+        )
+
+
+def test_sampling_clusters_allows_exactly_the_maximum_number_of_eligible_clusters(dwh_config, mocker):
+    mocker.patch.object(dwh_session, "MAX_ELIGIBLE_CLUSTERS", 3)
+    with DwhSession.open(dwh_config) as dwh:
+        some_rows = dwh.get_participants(TESTING_DWH_TABLE_NAME, select_columns={"id"}, filters=[], n=3).participants
+        three_ids = [row.id for row in some_rows]
+        result = dwh.get_clusters_of_participants(
+            TESTING_DWH_TABLE_NAME,
+            select_columns={"id"},
+            filters=[Filter(field_name="id", relation=Relation.INCLUDES, value=three_ids)],
+            desired_n_clusters=3,
+            cluster_key="id",
+            random_state=42,
+        )
+    assert sorted(row.id for row in result.participants) == sorted(three_ids)
+
+
+def test_sampling_clusters_when_none_are_eligible_returns_no_participants(dwh_config):
+    with DwhSession.open(dwh_config) as dwh:
+        result = dwh.get_clusters_of_participants(
+            TESTING_DWH_TABLE_NAME,
+            select_columns={"id"},
+            filters=[Filter(field_name="id", relation=Relation.INCLUDES, value=[-1])],
+            desired_n_clusters=5,
+            cluster_key="id",
+            random_state=42,
+        )
+    assert result.participants == []
 
 
 def test_inspecting_a_missing_table_names_only_that_table(dwh_config, mocker):

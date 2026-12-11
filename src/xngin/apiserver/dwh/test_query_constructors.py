@@ -21,7 +21,8 @@ from xngin.apiserver.dwh.dwh_test_helpers import (
     SampleTable,
 )
 from xngin.apiserver.dwh.query_constructors import (
-    compose_cluster_query,
+    compose_cluster_members_query,
+    compose_eligible_clusters_query,
     compose_query,
     create_filter,
     create_inspect_table_from_cursor_query,
@@ -31,7 +32,6 @@ from xngin.apiserver.exceptions_common import LateValidationError
 from xngin.apiserver.routers.common_api_types import Filter, Relation
 from xngin.apiserver.routers.common_enums import DataType
 from xngin.apiserver.routers.experiments.test_property_filters import ALL_FILTER_CASES
-from xngin.db_extensions import custom_functions
 
 pytest_plugins = ("xngin.apiserver.dwh.dwh_test_helpers",)
 
@@ -358,67 +358,59 @@ def test_relations(testcase, queries_dwh_session, shared_sample_tables):
     assert list(sorted([r.id for r in query_results])) == list(sorted(r.id for r in testcase.matches)), testcase
 
 
-def test_compose_cluster_query_samples_clusters_and_returns_all_cluster_rows(queries_dwh_session, shared_sample_tables):
+def test_compose_eligible_clusters_query_returns_each_cluster_with_a_matching_row_once_in_order(
+    queries_dwh_session, shared_sample_tables
+):
     table: Table = shared_sample_tables.sample_clustered_table
-    q = compose_cluster_query(
+    filters = create_query_filters(table, [Filter(field_name="int_col", relation=Relation.BETWEEN, value=[50, 70])])
+    q = compose_eligible_clusters_query(table, filters, cluster_key="cluster_key")
+    rows = queries_dwh_session.execute(q).all()
+
+    assert [row.cluster_key for row in rows] == ["b", "c", "d"]
+
+
+def test_compose_cluster_members_query_returns_only_matching_rows_of_the_given_clusters(
+    queries_dwh_session, shared_sample_tables
+):
+    table: Table = shared_sample_tables.sample_clustered_table
+    filters = create_query_filters(table, [Filter(field_name="int_col", relation=Relation.BETWEEN, value=[40, 80])])
+    q = compose_cluster_members_query(
         table,
-        select_columns={"id", "int_col", "cluster_key"},
-        filters=[],
-        desired_n_clusters=2,
+        select_columns={"id", "cluster_key"},
+        filters=filters,
         cluster_key="cluster_key",
+        cluster_ids=["b", "d"],
     )
     rows = queries_dwh_session.execute(q).all()
 
-    returned_clusters = {row.cluster_key for row in rows}
-    assert len(returned_clusters) == 2
-    assert len(rows) > 2
-
-    expected_ids_by_cluster = {
-        "a": {1, 2},
-        "b": {3, 4, 5},
-        "c": {6},
-        "d": {7, 8, 9, 10},
-    }
-    actual_ids_by_cluster: dict[str, set[int]] = {}
-    for row in rows:
-        actual_ids_by_cluster.setdefault(row.cluster_key, set()).add(row.id)
-
-    assert actual_ids_by_cluster == {
-        cluster_key: expected_ids_by_cluster[cluster_key] for cluster_key in returned_clusters
-    }
+    assert sorted((row.cluster_key, row.id) for row in rows) == [("b", 4), ("b", 5), ("d", 7), ("d", 8)]
 
 
-def test_compose_cluster_query_raises_when_cluster_key_is_missing(shared_sample_tables):
+def test_compose_cluster_members_query_does_not_require_selecting_the_cluster_key(
+    queries_dwh_session, shared_sample_tables
+):
     table: Table = shared_sample_tables.sample_clustered_table
+    q = compose_cluster_members_query(
+        table, select_columns={"id"}, filters=[], cluster_key="cluster_key", cluster_ids=["a"]
+    )
+    rows = queries_dwh_session.execute(q).all()
 
+    assert sorted(row.id for row in rows) == [1, 2]
+
+
+@pytest.mark.parametrize(
+    "compose",
+    [
+        lambda table: compose_eligible_clusters_query(table, [], cluster_key="missing_cluster_key"),
+        lambda table: compose_cluster_members_query(
+            table, select_columns={"id"}, filters=[], cluster_key="missing_cluster_key", cluster_ids=["a"]
+        ),
+    ],
+    ids=["eligible_clusters", "cluster_members"],
+)
+def test_cluster_queries_raise_when_cluster_key_is_missing(compose, shared_sample_tables):
     with pytest.raises(ValueError, match="Column missing_cluster_key not found in schema"):
-        compose_cluster_query(
-            table,
-            select_columns={"id"},
-            filters=[],
-            desired_n_clusters=2,
-            cluster_key="missing_cluster_key",
-        )
-
-
-def test_compose_cluster_query_works_with_deterministic_random(queries_dwh_session, shared_sample_tables):
-    table: Table = shared_sample_tables.sample_clustered_table
-    old_value = custom_functions.USE_DETERMINISTIC_RANDOM
-    custom_functions.USE_DETERMINISTIC_RANDOM = True
-    try:
-        q = compose_cluster_query(
-            table,
-            select_columns={"id", "cluster_key"},
-            filters=[],
-            desired_n_clusters=2,
-            cluster_key="cluster_key",
-        )
-        rows = queries_dwh_session.execute(q).all()
-    finally:
-        custom_functions.USE_DETERMINISTIC_RANDOM = old_value
-
-    assert {row.cluster_key for row in rows} == {"a", "b"}
-    assert {row.id for row in rows} == {1, 2, 3, 4, 5}
+        compose(shared_sample_tables.sample_clustered_table)
 
 
 def _datatype_to_sqlalchemy_type(data_type: DataType, is_redshift: bool):

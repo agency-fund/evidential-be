@@ -1302,7 +1302,7 @@ def test_delete_experiment_scopes_resource_to_datasource(
     assert response.config.experiment_id == victim_experiment_id
 
 
-def test_abandon_experiment(use_deterministic_random, testing_datasource, aclient: AdminAPIClient):
+def test_abandon_experiment(use_deterministic_participants, testing_datasource, aclient: AdminAPIClient):
     datasource_id = testing_datasource.datasource_id
     design_spec = PreassignedFrequentistExperimentSpec(
         experiment_type=ExperimentsType.FREQ_PREASSIGNED,
@@ -1689,7 +1689,7 @@ def test_create_experiment_with_primary_key_as_strata_fails(testing_datasource, 
 
 def test_create_and_get_freq_preassigned_experiment(
     testing_datasource,
-    use_deterministic_random,
+    use_deterministic_participants,
     aclient: AdminAPIClient,
     eclient: ExperimentsAPIClient,
 ):
@@ -1783,7 +1783,7 @@ def test_create_and_get_freq_preassigned_experiment(
 
 
 def test_create_freq_preassigned_experiment_fields_use_roundtrip(
-    use_deterministic_random,
+    use_deterministic_participants,
     testing_datasource,
     aclient: AdminAPIClient,
 ):
@@ -2339,7 +2339,7 @@ def test_update_experiment_url_null_when_empty(testing_experiment, aclient: Admi
 
 
 def test_update_experiment_invalid(
-    use_deterministic_random, testing_datasource, testing_experiment, aclient: AdminAPIClient
+    use_deterministic_participants, testing_datasource, testing_experiment, aclient: AdminAPIClient
 ):
     """Test experiment update validation checks."""
     datasource_id = testing_experiment.datasource_id
@@ -2453,14 +2453,16 @@ def test_update_bandit_arms_for_ui_rejects_frequentist_experiments(testing_exper
         )
 
 
-def test_update_arm_invalid(use_deterministic_random, testing_datasource, testing_experiment, aclient: AdminAPIClient):
+def test_update_arm_invalid(
+    use_deterministic_participants, testing_datasource, testing_experiment, aclient: AdminAPIClient
+):
     """Test arm update validation checks.
 
     The 10-participant experiment created below is sampled with SQL random(). Some samples leave a
     stratum with no variation, and the balance check's F-test then warns about a rank-deficient
     constraint covariance, which fails the test.
 
-    Deterministic sampling makes the draw repeatable, hence use of use_deterministic_random fixture.
+    Deterministic sampling makes the draw repeatable, hence use of use_deterministic_participants fixture.
     """
     datasource_id = testing_experiment.datasource_id
     experiment_id = testing_experiment.id
@@ -2492,7 +2494,7 @@ def test_update_arm_invalid(use_deterministic_random, testing_datasource, testin
         )
 
 
-def test_freq_experiments_analyze(use_deterministic_random, testing_experiment, aclient: AdminAPIClient):
+def test_freq_experiments_analyze(use_deterministic_participants, testing_experiment, aclient: AdminAPIClient):
     datasource_id = testing_experiment.datasource_id
     experiment_id = testing_experiment.id
 
@@ -2923,7 +2925,7 @@ def test_admin_experiment_state_setting(
     expected_status,
     expected_detail,
     aclient: AdminAPIClient,
-    use_deterministic_random,
+    use_deterministic_participants,
 ):
     datasource_id = testing_datasource.datasource_id
 
