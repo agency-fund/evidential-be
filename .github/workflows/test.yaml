@@ -177,6 +177,7 @@ jobs:
       migrations: ${{ steps.filter.outputs.migrations }}
       queries: ${{ steps.filter.outputs.queries }}
       bigquery: ${{ steps.filter.outputs.bigquery }}
+      redshift: ${{ steps.filter.outputs.redshift }}
       openapi: ${{ steps.filter.outputs.openapi }}
     steps:
       - if: github.event_name != 'pull_request'
@@ -210,6 +211,14 @@ jobs:
             bigquery:
               - *common
               - 'src/xngin/cli/**'
+              - 'src/xngin/apiserver/testdata/**'
+              - '.github/workflows/test.yaml'
+            redshift:
+              - *common
+              - 'src/xngin/cli/**'
+              - 'src/xngin/apiserver/testing/**'
+              - 'src/xngin/apiserver/testdata/**'
+              - '.github/workflows/test.yaml'
             openapi:
               - *common
               - 'src/**/*.py'
@@ -247,13 +256,13 @@ jobs:
       - name: write secrets
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
-          mkdir -p ~/.config && echo "${GCLOUD_SERVICE_ACCOUNT_CREDENTIALS}" > ~/.config/service_account.json
+          mkdir -p ~/.config && echo "${XNGIN_CI_GCP_CREDENTIALS}" > ~/.config/service_account.json
           openssl sha256 ~/.config/service_account.json
-          echo "${GCLOUD_SERVICE_ACCOUNT_CREDENTIALS_RESTRICTED}" > ~/.config/service_account_restricted.json
+          echo "${XNGIN_CI_GCP_CREDENTIALS_RESTRICTED}" > ~/.config/service_account_restricted.json
           openssl sha256 ~/.config/service_account_restricted.json
         env:
-          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_CONTENT }}
-          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS_RESTRICTED: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_RESTRICTED_CONTENT }}
+          XNGIN_CI_GCP_CREDENTIALS: ${{ secrets.XNGIN_CI_GCP_CREDENTIALS }}
+          XNGIN_CI_GCP_CREDENTIALS_RESTRICTED: ${{ secrets.XNGIN_CI_GCP_CREDENTIALS_RESTRICTED }}
       - run: task test-coverage
         env:
           DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5499/test_xngin?sslmode=disable"
@@ -279,6 +288,7 @@ jobs:
         env:
           # The integration tests that call the admin API use the application database.
           DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5499/test_xngin?sslmode=disable"
+          XNGIN_DEVDWH_GCP_BQ_LOCATION: ${{ vars.XNGIN_CI_GCP_BQ_LOCATION }}
 
   smoke-cli:
     timeout-minutes: 15
@@ -335,6 +345,8 @@ jobs:
     if: (needs.changes.outputs.queries == 'true' || needs.changes.outputs.bigquery == 'true') &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     env:
+      XNGIN_CI_GCP_PROJECT_ID: ${{ vars.XNGIN_CI_GCP_PROJECT_ID }}
+      XNGIN_CI_GCP_BQ_LOCATION: ${{ vars.XNGIN_CI_GCP_BQ_LOCATION }}
       DWH_DATASET_NAME: bqintegration_${{ github.run_id }}_${{ github.run_attempt }}_dwh
       QUERIES_DATASET_NAME: bqintegration_${{ github.run_id }}_${{ github.run_attempt }}_q
     services:
@@ -359,26 +371,26 @@ jobs:
       - run: uv sync --locked
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
-          credentials_json: '${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_CONTENT }}'
+          credentials_json: '${{ secrets.XNGIN_CI_GCP_CREDENTIALS }}'
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
-          project_id: "xngin-development-dc"
+          project_id: ${{ vars.XNGIN_CI_GCP_PROJECT_ID }}
           install_components: "bq"
       - name: cli populates testing dwh in BigQuery
         run: |
-          bq --location=us-west1 mk --dataset --default_table_expiration=86400 \
-            xngin-development-dc:"${DWH_DATASET_NAME}"
+          bq --location="${XNGIN_CI_GCP_BQ_LOCATION}" mk --dataset --default_table_expiration=86400 \
+            "${XNGIN_CI_GCP_PROJECT_ID}:${DWH_DATASET_NAME}"
 
           # Verify that we can populate a testing data warehouse in BigQuery.
-          uv run xngin-cli create-testing-dwh --dsn bigquery://xngin-development-dc/"${DWH_DATASET_NAME}" --nrows 10
+          uv run xngin-cli create-testing-dwh --dsn "bigquery://${XNGIN_CI_GCP_PROJECT_ID}/${DWH_DATASET_NAME}" --nrows 10
       - name: dwh queries unit test
         run: |
-          bq --location=us-west1 mk --dataset --default_table_expiration=86400 \
-            xngin-development-dc:"${QUERIES_DATASET_NAME}"
+          bq --location="${XNGIN_CI_GCP_BQ_LOCATION}" mk --dataset --default_table_expiration=86400 \
+            "${XNGIN_CI_GCP_PROJECT_ID}:${QUERIES_DATASET_NAME}"
 
           CREDENTIALS=credentials_base64=$(base64 -w 0 "${GOOGLE_APPLICATION_CREDENTIALS}")
           # Verify that the query generation unit tests pass when run on BigQuery.
-          export XNGIN_QUERIES_TEST_URI="bigquery://xngin-development-dc/${QUERIES_DATASET_NAME}?${CREDENTIALS}"
+          export XNGIN_QUERIES_TEST_URI="bigquery://${XNGIN_CI_GCP_PROJECT_ID}/${QUERIES_DATASET_NAME}?${CREDENTIALS}"
           export DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5499/test_xngin?sslmode=disable"
           uv run pytest -v -rA src/xngin/apiserver/dwh/test_queries.py
       - name: bq cleanup
@@ -388,10 +400,79 @@ jobs:
           status=0
           for ds in "${DWH_DATASET_NAME}" "${QUERIES_DATASET_NAME}"; do
             uv run xngin-cli bigquery-dataset-delete \
-              --project-id xngin-development-dc \
+              --project-id "${XNGIN_CI_GCP_PROJECT_ID}" \
               --dataset-id "${ds}" || status=$?
           done
           exit "${status}"
+
+  # The Redshift integration tests, which are slow, run only when the queries or redshift paths changed. They are also
+  # skipped until the AWS variables that the job needs are all set.
+  rs-integration:
+    timeout-minutes: 30
+    runs-on: ubuntu-26.04
+    needs: changes
+    if: >-
+      (needs.changes.outputs.queries == 'true' || needs.changes.outputs.redshift == 'true') &&
+      vars.XNGIN_CI_AWS_ROLE_ARN != '' && vars.XNGIN_CI_AWS_REGION != '' &&
+      vars.XNGIN_CI_AWS_RS_SECRET_ARN != '' && vars.XNGIN_CI_AWS_RS_HOST != '' &&
+      (github.ref == 'refs/heads/main' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    permissions:
+      contents: read
+      # Lets the job assume XNGIN_CI_AWS_ROLE_ARN.
+      id-token: write
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5499:5432
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@e06108dd0aef18192324c70427afc47652e63a82 # v7.5.0
+      - run: uv sync --locked
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.XNGIN_CI_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.XNGIN_CI_AWS_REGION }}
+      - name: Convert the stored Redshift credentials to a DSN
+        run: |
+          secret=$(aws secretsmanager get-secret-value --secret-id "${SECRET_ARN}" --query SecretString --output text)
+          username=$(jq -er .username <<<"${secret}")
+          password=$(jq -er .password <<<"${secret}")
+          dbname=$(jq -er .dbname <<<"${secret}")
+          echo "::add-mask::${password}"
+          [[ "${password}" =~ ^[A-Za-z0-9]+$ ]] || { echo "::error::The Redshift password must be letters and digits only."; exit 1; }
+          echo "XNGIN_DEVDWH_AWS_RS_DSN=postgresql+psycopg2://${username}:${password}@${HOST}:5439/${dbname}?sslmode=verify-full" >> "${GITHUB_ENV}"
+        env:
+          SECRET_ARN: ${{ vars.XNGIN_CI_AWS_RS_SECRET_ARN }}
+          HOST: ${{ vars.XNGIN_CI_AWS_RS_HOST }}
+      - name: Redshift integration tests
+        run: uv run pytest -v -rA -m integration src/xngin
+        env:
+          # The integration tests that call the admin API use the application database.
+          DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5499/test_xngin?sslmode=disable"
+          XNGIN_DEVDWH_AWS_BUCKET: ${{ vars.XNGIN_CI_AWS_BUCKET }}
+          XNGIN_DEVDWH_AWS_RS_IAM_ROLE: ${{ vars.XNGIN_CI_AWS_RS_IAM_ROLE }}
+      - name: dwh queries unit tests
+        run: |
+          # Verify that the query generation unit tests pass when run on Redshift.
+          export XNGIN_QUERIES_TEST_URI="${XNGIN_DEVDWH_AWS_RS_DSN}"
+          uv run pytest -v -rA src/xngin/apiserver/dwh/test_queries.py \
+            src/xngin/apiserver/dwh/test_query_constructors.py \
+            src/xngin/apiserver/dwh/test_participant_metrics_queries.py
+        env:
+          DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5499/test_xngin?sslmode=disable"
 
   docker-builds:
     timeout-minutes: 15

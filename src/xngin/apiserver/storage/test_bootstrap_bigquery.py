@@ -32,8 +32,8 @@ def test_the_first_user_gets_a_bqstress_data_source(
     xngin_session: Session, aclient: AdminAPIClient, monkeypatch: pytest.MonkeyPatch, stress_bigquery_dsn: str
 ):
     delete_seeded_users(xngin_session)
-    monkeypatch.setattr(flags, "XNGIN_DEVDWH_GCP_BIGQUERY_DSN", stress_bigquery_dsn)
-    monkeypatch.setattr(flags, "XNGIN_DEVDWH_AWS_REDSHIFT_DSN", "")
+    monkeypatch.setattr(flags, "XNGIN_DEVDWH_GCP_BQ_DSN", stress_bigquery_dsn)
+    monkeypatch.setattr(flags, "XNGIN_DEVDWH_AWS_RS_DSN", "")
     # The experiment filters to participants in three cities, a RECORD sub-field, who logged in recently, and assigns
     # 40 of them.
     assert stress_experiment_sample_size(aclient, BQSTRESS_DATASOURCE_NAME) == 40

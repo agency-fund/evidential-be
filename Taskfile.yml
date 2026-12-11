@@ -159,18 +159,18 @@ tasks:
       - .env
     cmds:
       - |
-        if [ -z "$XNGIN_DEVDWH_GCP_BIGQUERY_DSN" ]; then
-          echo "Skipping BigQuery: XNGIN_DEVDWH_GCP_BIGQUERY_DSN is not set."
+        if [ -z "$XNGIN_DEVDWH_GCP_BQ_DSN" ]; then
+          echo "Skipping BigQuery: XNGIN_DEVDWH_GCP_BQ_DSN is not set."
         else
-          uv run xngin-cli create-testing-dwh --dsn "$XNGIN_DEVDWH_GCP_BIGQUERY_DSN" \
+          uv run xngin-cli create-testing-dwh --dsn "$XNGIN_DEVDWH_GCP_BQ_DSN" \
             --template src/xngin/apiserver/testdata/warehouses.json
         fi
       - |
-        if [ -z "$XNGIN_DEVDWH_AWS_REDSHIFT_DSN" ]; then
-          echo "Skipping Redshift: XNGIN_DEVDWH_AWS_REDSHIFT_DSN is not set."
+        if [ -z "$XNGIN_DEVDWH_AWS_RS_DSN" ]; then
+          echo "Skipping Redshift: XNGIN_DEVDWH_AWS_RS_DSN is not set."
         else
-          uv run xngin-cli create-testing-dwh --dsn "$XNGIN_DEVDWH_AWS_REDSHIFT_DSN" \
-            --bucket "$XNGIN_DEVDWH_AWS_BUCKET" --iam-role "$XNGIN_DEVDWH_AWS_REDSHIFT_IAM_ROLE" \
+          uv run xngin-cli create-testing-dwh --dsn "$XNGIN_DEVDWH_AWS_RS_DSN" \
+            --bucket "$XNGIN_DEVDWH_AWS_BUCKET" --iam-role "$XNGIN_DEVDWH_AWS_RS_IAM_ROLE" \
             --template src/xngin/apiserver/testdata/warehouses.json
         fi
   bootstrap-app-database:

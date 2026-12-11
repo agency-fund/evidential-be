@@ -1,7 +1,7 @@
 """Tests of date and time columns through the admin API, against the stress test table in a new Redshift schema.
 
-They are marked integration and need XNGIN_DEVDWH_AWS_REDSHIFT_DSN, XNGIN_DEVDWH_AWS_BUCKET and
-XNGIN_DEVDWH_AWS_REDSHIFT_IAM_ROLE (see integration_env), and AWS credentials that may write to the bucket.
+They are marked integration and need XNGIN_DEVDWH_AWS_RS_DSN, XNGIN_DEVDWH_AWS_BUCKET and
+XNGIN_DEVDWH_AWS_RS_IAM_ROLE (see integration_env), and AWS credentials that may write to the bucket.
 """
 
 from collections.abc import Iterator

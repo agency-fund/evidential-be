@@ -19,13 +19,13 @@ GCP_CREDENTIALS_RESTRICTED_VAR = "XNGIN_DEVDWH_GCP_CREDENTIALS_RESTRICTED"
 GCP_BQ_LOCATION_VAR = "XNGIN_DEVDWH_GCP_BQ_LOCATION"
 
 # A Redshift user that may create schemas, with sslmode=verify-full.
-AWS_RS_DSN_VAR = "XNGIN_DEVDWH_AWS_REDSHIFT_DSN"
+AWS_RS_DSN_VAR = "XNGIN_DEVDWH_AWS_RS_DSN"
 
 # The S3 bucket that Redshift COPY files are staged in, writable with the AWS credentials in the environment.
 AWS_BUCKET_VAR = "XNGIN_DEVDWH_AWS_BUCKET"
 
 # The ARN of the role that Redshift assumes to read the bucket.
-AWS_RS_IAM_ROLE_VAR = "XNGIN_DEVDWH_AWS_REDSHIFT_IAM_ROLE"
+AWS_RS_IAM_ROLE_VAR = "XNGIN_DEVDWH_AWS_RS_IAM_ROLE"
 
 # An empty value, which CI passes for an unset GitHub variable, also selects the default.
 GCP_BQ_LOCATION = os.environ.get(GCP_BQ_LOCATION_VAR) or "us-west1"

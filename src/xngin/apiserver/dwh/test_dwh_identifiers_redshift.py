@@ -1,7 +1,7 @@
 """Tests of the table, schema and column names a data source can use, through the admin API, against a real
 Redshift.
 
-They are marked integration and need XNGIN_DEVDWH_AWS_REDSHIFT_DSN (see integration_env).
+They are marked integration and need XNGIN_DEVDWH_AWS_RS_DSN (see integration_env).
 """
 
 import os
