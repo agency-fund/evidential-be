@@ -7,6 +7,7 @@ from sqlalchemy import Engine, Table, create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, mapped_column
 from sqlalchemy.types import Boolean, Date, DateTime, Float, Integer, String
 
+from xngin.apiserver.certs import get_amazon_trust_ca_bundle_path
 from xngin.apiserver.dwh.dwh_utils import extra_engine_setup, pg_quote
 from xngin.apiserver.settings import SA_LOGGER_NAME_FOR_DWH
 from xngin.apiserver.testing.helpers import DbType, get_queries_test_uri
@@ -206,6 +207,9 @@ def fixture_queries_dwh_engine():
         test_db.connect_url,
         logging_name=SA_LOGGER_NAME_FOR_DWH,
         execution_options={"logging_token": "dwh"},
+        # Redshift connections verify the server against Amazon's CA bundle, as data sources do (see
+        # Dsn.to_sqlalchemy_url), rather than whatever ~/.postgresql/root.crt holds.
+        connect_args={"sslrootcert": get_amazon_trust_ca_bundle_path()} if test_db.db_type == DbType.RS else {},
     )
     extra_engine_setup(engine)
     # Redshift stores the schema's name in lowercase.
