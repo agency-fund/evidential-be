@@ -10,7 +10,7 @@ import sqlalchemy
 from google.cloud import bigquery
 from google.cloud.bigquery import dbapi as bigquery_dbapi
 from loguru import logger
-from sqlalchemy import ColumnElement, Engine, Inspector, event, text
+from sqlalchemy import ColumnElement, Engine, Inspector, event, func, select, text
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.engine.row import RowMapping
 from sqlalchemy.exc import NoSuchTableError
@@ -31,7 +31,9 @@ from xngin.apiserver.exceptions_common import (
     DwhTimeoutError,
     UnsupportedTableNameError,
 )
+from xngin.apiserver.routers.admin.admin_api_types import FieldSummary, NoSummary
 from xngin.apiserver.routers.common_api_types import DesignSpecMetricRequest, Filter
+from xngin.apiserver.routers.common_enums import DataType, NoSummaryReason
 from xngin.apiserver.settings import (
     SA_LOGGER_NAME_FOR_DWH,
     TIMEOUT_SECS_FOR_CUSTOMER_POSTGRES,
@@ -667,6 +669,68 @@ class DwhSession:
             outcome_column_names,
             filters,
             outcome_shifts,
+        )
+
+    def _get_field_data_type_blocking(self, table_name: str, field_name: str) -> DataType:
+        sa_table = self._inspect_table_blocking(table_name)
+        return DataType.match(queries.find_field(sa_table, field_name).type)
+
+    def get_field_data_type(self, table_name: str, field_name: str) -> DataType:
+        """Inspect a table and return the data type of one of its fields.
+
+        Args:
+            table_name: Name of the table. Only unqualified table names are supported.
+            field_name: Name of the field.
+
+        Raises:
+            CannotFindTableError: If the table does not exist.
+            DwhColumnNotFoundError: If the table has no such field.
+        """
+        return self._on_worker("inspecting a table", self._get_field_data_type_blocking, table_name, field_name)
+
+    def _summarize_field_blocking(
+        self, table_name: str, field_name: str, max_exemplars: int, max_distinct: int
+    ) -> FieldSummary:
+        sa_table = self._inspect_table_blocking(table_name)
+        column = queries.find_field(sa_table, field_name)
+        data_type = DataType.match(column.type)
+        if data_type not in queries.EXEMPLAR_DATA_TYPES | queries.EXTENT_DATA_TYPES:
+            return NoSummary(kind="none", reason=NoSummaryReason.UNSUPPORTED_TYPE)
+        if dwh_utils.is_postgres(self._engine.url):
+            # Our deadline stops waiting but cannot cancel a query, so have the warehouse cancel it. This applies for
+            # the rest of this DwhSession, whose transaction is never committed.
+            timeout_ms = str(max(1, int(self._timeout_secs * 1000)))
+            self._session.execute(select(func.set_config("statement_timeout", timeout_ms, True)))
+        return queries.summarize_field(
+            self._session, column, data_type, max_exemplars=max_exemplars, max_distinct=max_distinct
+        )
+
+    def summarize_field(
+        self, table_name: str, field_name: str, *, max_exemplars: int, max_distinct: int
+    ) -> FieldSummary:
+        """Summarize the values of a field, as hints for building filters. See queries.summarize_field.
+
+        Fields whose data type has no summary return unsupported_type without querying. On Postgres and Redshift, this
+        block's timeout also becomes the statement_timeout.
+
+        Args:
+            table_name: Name of the table. Only unqualified table names are supported.
+            field_name: Name of the field.
+            max_exemplars: The most string values to return.
+            max_distinct: String fields with more distinct values than this return no values.
+
+        Raises:
+            CannotFindTableError: If the table does not exist.
+            DwhColumnNotFoundError: If the table has no such field.
+            DwhTimeoutError: If the block's deadline or the statement timeout expires.
+        """
+        return self._on_worker(
+            "summarizing a field",
+            self._summarize_field_blocking,
+            table_name,
+            field_name,
+            max_exemplars,
+            max_distinct,
         )
 
     def _list_tables_blocking(self) -> list[str]:

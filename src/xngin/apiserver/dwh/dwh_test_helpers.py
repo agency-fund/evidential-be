@@ -1,11 +1,13 @@
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import NamedTuple
+from uuid import UUID
 
 import pytest
-from sqlalchemy import Engine, Table, create_engine, event, text
+from sqlalchemy import Column, Engine, MetaData, Table, create_engine, event, insert, text
 from sqlalchemy.orm import DeclarativeBase, Session, mapped_column
-from sqlalchemy.types import Boolean, Date, DateTime, Float, Integer, String
+from sqlalchemy.types import BigInteger, Boolean, Date, DateTime, Double, Float, Integer, Numeric, String, Uuid
 
 from xngin.apiserver.certs import get_amazon_trust_ca_bundle_path
 from xngin.apiserver.dwh.dwh_utils import extra_engine_setup, pg_quote
@@ -192,6 +194,109 @@ def _use_schema(engine: Engine, schema: str):
             dbapi_connection.autocommit = existing_autocommit
 
 
+FIELD_SUMMARY_METADATA = MetaData()
+
+
+def _field_summary_columns() -> list[Column]:
+    return [
+        Column("id", Integer, primary_key=True, autoincrement=False),
+        Column("str_col", String),
+        Column("all_null_str_col", String),
+        Column("int_col", Integer),
+        Column("bigint_col", BigInteger),
+        Column("double_col", Double),
+        Column("numeric_col", Numeric),
+        Column("date_col", Date),
+        Column("ts_col", DateTime),
+        Column("all_null_int_col", Integer),
+        Column("tstz_col", DateTime(timezone=True)),
+        Column("uuid_col", Uuid),
+        Column("bool_col", Boolean),
+    ]
+
+
+FIELD_SUMMARY_TABLE = Table("test_field_summary", FIELD_SUMMARY_METADATA, *_field_summary_columns())
+FIELD_SUMMARY_EMPTY_TABLE = Table("test_field_summary_empty", FIELD_SUMMARY_METADATA, *_field_summary_columns())
+
+# Beyond 2**53, so a JSON number would lose precision.
+BIG_POSITIVE = 2**53 + 1
+BIG_NEGATIVE = -(2**53) - 3
+
+# str_col has b twice, a and c once each, and one NULL.
+FIELD_SUMMARY_ROWS = [
+    {
+        "id": 1,
+        "str_col": "b",
+        "int_col": 5,
+        "bigint_col": BIG_POSITIVE,
+        "double_col": 1.5,
+        "numeric_col": Decimal("10.25"),
+        "date_col": date(2024, 1, 1),
+        "ts_col": datetime(2024, 1, 1, 12, 0),
+        "tstz_col": datetime(2024, 1, 1, tzinfo=UTC),
+        "uuid_col": UUID(int=1),
+        "bool_col": True,
+    },
+    {
+        "id": 2,
+        "str_col": "c",
+        "int_col": -3,
+        "bigint_col": BIG_NEGATIVE,
+        "double_col": None,
+        "numeric_col": Decimal(-1),
+        "date_col": date(2024, 3, 1),
+        "ts_col": None,
+        "tstz_col": None,
+        "uuid_col": None,
+        "bool_col": None,
+    },
+    {
+        "id": 3,
+        "str_col": "b",
+        "int_col": None,
+        "bigint_col": 7,
+        "double_col": -2.5,
+        "numeric_col": None,
+        "date_col": None,
+        "ts_col": datetime(2024, 2, 1, 0, 0, 30),
+        "tstz_col": None,
+        "uuid_col": None,
+        "bool_col": False,
+    },
+    {
+        "id": 4,
+        "str_col": None,
+        "int_col": 10,
+        "bigint_col": None,
+        "double_col": 0.0,
+        "numeric_col": Decimal(0),
+        "date_col": date(2024, 2, 1),
+        "ts_col": datetime(2023, 12, 31, 23, 59, 59),
+        "tstz_col": None,
+        "uuid_col": None,
+        "bool_col": None,
+    },
+    {
+        "id": 5,
+        "str_col": "a",
+        "int_col": 0,
+        "bigint_col": 0,
+        "double_col": 1.0,
+        "numeric_col": Decimal(1),
+        "date_col": date(2024, 1, 15),
+        "ts_col": datetime(2024, 1, 15),
+        "tstz_col": None,
+        "uuid_col": None,
+        "bool_col": None,
+    },
+]
+
+
+class FieldSummaryTables(NamedTuple):
+    table: Table
+    empty_table: Table
+
+
 @pytest.fixture(name="queries_dwh_engine", scope="module")
 def fixture_queries_dwh_engine():
     """Yield a SQLAlchemy engine for DWH query tests.
@@ -252,3 +357,16 @@ def fixture_shared_sample_tables(queries_dwh_engine):
 def fixture_queries_dwh_session(queries_dwh_engine):
     with Session(queries_dwh_engine) as session:
         yield session
+
+
+@pytest.fixture(name="field_summary_tables", scope="module")
+def fixture_field_summary_tables(queries_dwh_engine):
+    """Create FIELD_SUMMARY_TABLE with FIELD_SUMMARY_ROWS, and FIELD_SUMMARY_EMPTY_TABLE with no rows."""
+    FIELD_SUMMARY_METADATA.drop_all(queries_dwh_engine)
+    FIELD_SUMMARY_METADATA.create_all(queries_dwh_engine)
+    with queries_dwh_engine.begin() as conn:
+        conn.execute(insert(FIELD_SUMMARY_TABLE), FIELD_SUMMARY_ROWS)
+    try:
+        yield FieldSummaryTables(FIELD_SUMMARY_TABLE, FIELD_SUMMARY_EMPTY_TABLE)
+    finally:
+        FIELD_SUMMARY_METADATA.drop_all(queries_dwh_engine)

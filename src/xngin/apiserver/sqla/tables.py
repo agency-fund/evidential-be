@@ -471,6 +471,24 @@ class DatasourceTablesInspected(Base):
     response_last_updated: Mapped[datetime | None] = mapped_column()
 
 
+class DatasourceFieldsInspected(Base):
+    """Stores the most recent summary of the values of a field in a datasource table.
+
+    Rows are deleted when the datasource is updated, so a summary never outlives the connection settings it came from.
+    """
+
+    __tablename__ = "datasource_fields_inspected"
+
+    datasource_id: Mapped[str] = mapped_column(ForeignKey("datasources.id", ondelete="CASCADE"), primary_key=True)
+    table_name: Mapped[str] = mapped_column(primary_key=True)
+    field_name: Mapped[str] = mapped_column(primary_key=True)
+
+    # Serialized InspectFieldResponse.
+    response: Mapped[dict] = mapped_column(postgresql.JSONB)
+    # Same as response["computed_at"]. A column so that freshness checks don't parse the response.
+    computed_at: Mapped[datetime] = mapped_column()
+
+
 class ArmAssignment(Base):
     """Stores experiment treatment assignments.
 

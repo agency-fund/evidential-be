@@ -27,7 +27,7 @@ from sqlalchemy import Select, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 
-from xngin.apiserver import constants
+from xngin.apiserver import constants, flags
 from xngin.apiserver.apikeys import hash_key_or_raise, make_key
 from xngin.apiserver.dependencies import xngin_sync_db_session
 from xngin.apiserver.dns.safe_resolve import DnsLookupError, safe_resolve
@@ -35,7 +35,7 @@ from xngin.apiserver.dwh.dwh_session import DwhSession
 from xngin.apiserver.dwh.field_aliases import FieldAliases
 from xngin.apiserver.dwh.inspections import create_inspect_table_response_from_table
 from xngin.apiserver.exceptionhandlers import XHTTPValidationError
-from xngin.apiserver.exceptions_common import LateValidationError
+from xngin.apiserver.exceptions_common import DwhTimeoutError, LateValidationError
 from xngin.apiserver.limits import (
     MAX_LENGTH_OF_EMAIL_VALUE,
     MAX_LENGTH_OF_NAME_VALUE,
@@ -78,6 +78,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     Dsn,
     EventSummary,
     FeedbackSummary,
+    FieldSummary,
     GetDatasourceResponse,
     GetExperimentForUiResponse,
     GetOrganizationResponse,
@@ -86,6 +87,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     GetUserResponse,
     InspectDatasourceResponse,
     InspectDatasourceTableResponse,
+    InspectFieldResponse,
     ListApiKeysResponse,
     ListDatasourcesResponse,
     ListDomainSettingsResponse,
@@ -95,6 +97,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     ListSnapshotsResponse,
     ListUsersResponse,
     ListWebhooksResponse,
+    NoSummary,
     OrganizationListItem,
     OrganizationSummary,
     PatchUserRequest,
@@ -138,7 +141,13 @@ from xngin.apiserver.routers.common_api_types import (
     PreassignedFrequentistExperimentSpec,
     Relation,
 )
-from xngin.apiserver.routers.common_enums import ExperimentState, FeedbackTag, SignupMode, StopAssignmentReason
+from xngin.apiserver.routers.common_enums import (
+    ExperimentState,
+    FeedbackTag,
+    NoSummaryReason,
+    SignupMode,
+    StopAssignmentReason,
+)
 from xngin.apiserver.routers.experiments import experiments_common, experiments_common_csv
 from xngin.apiserver.routers.experiments.experiments_common import (
     AbandonExperimentResult,
@@ -1421,6 +1430,7 @@ def update_datasource(
         tables.DatasourceTablesInspected.datasource_id == datasource.id
     )
     session.execute(invalidate_inspect_tables)
+    invalidate_inspect_field_cache(session, datasource.id)
 
     session.commit()
     return GENERIC_SUCCESS
@@ -1519,6 +1529,88 @@ def inspect_table_in_datasource(
         )
     )
     session.commit()
+
+    return response
+
+
+def invalidate_inspect_field_cache(session: Session, datasource_id: str) -> None:
+    """Invalidates all field inspection cache entries for a datasource."""
+    session.execute(
+        delete(tables.DatasourceFieldsInspected).where(tables.DatasourceFieldsInspected.datasource_id == datasource_id)
+    )
+
+
+@router.get(
+    "/datasources/{datasource_id}/inspect/{table_name}/fields/{field_name}",
+    responses=DWH_ERROR_RESPONSES,
+)
+def inspect_field_in_datasource(
+    datasource: Annotated[tables.Datasource, Depends(adeps.datasource)],
+    table_name: str,
+    field_name: str,
+    session: Annotated[Session, Depends(xngin_sync_db_session)],
+    refresh: Annotated[bool, Query(description="Recompute the summary instead of returning the stored one.")] = False,
+) -> InspectFieldResponse:
+    """Summarizes the values of one field in a table, as hints for building filters.
+
+    The summary depends on the field's data type:
+    - String fields: the most frequent non-null values, unless the field has too many distinct values.
+    - Numeric, date, and timestamp fields: the smallest and largest values.
+    - Other fields: no summary.
+
+    Summaries are stored and reused until they expire or the data source is updated. A summary that takes too long to
+    compute returns reason `timeout` and is not stored.
+    """
+    datasource_id = datasource.id
+    if (
+        not refresh
+        and (cached := session.get(tables.DatasourceFieldsInspected, (datasource_id, table_name, field_name)))
+        and datetime.now(UTC) - cached.computed_at < timedelta(seconds=flags.INSPECT_FIELD_CACHE_TTL_SECS)
+    ):
+        return InspectFieldResponse.model_validate(cached.response)
+
+    config = datasource.get_config()
+    if config.dwh.driver == "none":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only remote datasources may be inspected.",
+        )
+
+    # A timeout before the data type is known propagates as a DwhTimeoutError (424).
+    timed_out = False
+    with DwhSession.open(config.dwh, timeout=flags.INSPECT_FIELD_TIMEOUT_SECS) as dwh:
+        data_type = dwh.get_field_data_type(table_name, field_name)
+        try:
+            summary: FieldSummary = dwh.summarize_field(
+                table_name,
+                field_name,
+                max_exemplars=flags.INSPECT_FIELD_MAX_EXEMPLARS,
+                max_distinct=flags.INSPECT_FIELD_MAX_DISTINCT,
+            )
+        except DwhTimeoutError:
+            summary = NoSummary(kind="none", reason=NoSummaryReason.TIMEOUT)
+            timed_out = True
+    response = InspectFieldResponse(
+        field_name=field_name, data_type=data_type, computed_at=datetime.now(UTC), summary=summary
+    )
+
+    # Timeouts are not stored so that the next request tries again.
+    if not timed_out:
+        session.execute(
+            pg_insert(tables.DatasourceFieldsInspected)
+            .values(
+                datasource_id=datasource_id,
+                table_name=table_name,
+                field_name=field_name,
+                response=response.model_dump(mode="json"),
+                computed_at=response.computed_at,
+            )
+            .on_conflict_do_update(
+                index_elements=["datasource_id", "table_name", "field_name"],
+                set_={"response": response.model_dump(mode="json"), "computed_at": response.computed_at},
+            )
+        )
+        session.commit()
 
     return response
 
