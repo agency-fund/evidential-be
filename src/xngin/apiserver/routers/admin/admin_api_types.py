@@ -642,15 +642,15 @@ class ExemplarsSummary(ApiBaseModel):
 
 
 type ExtentValue = Annotated[
-    int | float | str | None,
+    int | Annotated[float, Field(allow_inf_nan=False)] | str | None,
     Field(
         description=(
             "The form depends on the field's data type:\n"
             "- integer, double precision, and numeric: a number.\n"
             "- bigint: the number as a string, because it may exceed the precision of a JSON number.\n"
             "- date and timestamp: an ISO 8601 string.\n\n"
-            "Null when the field has no non-null values."
-        )
+            "Null when the field has no non-null values, or the value is not a finite number."
+        ),
     ),
 ]
 

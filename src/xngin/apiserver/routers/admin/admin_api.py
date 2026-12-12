@@ -22,7 +22,7 @@ from fastapi import (
 )
 from humanize import precisedelta
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import Select, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
@@ -77,7 +77,9 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     DomainSettingsSummary,
     Dsn,
     EventSummary,
+    ExemplarsSummary,
     FeedbackSummary,
+    FieldMetadata,
     FieldSummary,
     GetDatasourceResponse,
     GetExperimentForUiResponse,
@@ -1520,6 +1522,7 @@ def inspect_table_in_datasource(
         table = dwh.inspect_table(table_name)
     response = create_inspect_table_response_from_table(table)
 
+    invalidate_changed_field_summaries(session, datasource_id, table_name, response.fields)
     session.add(
         tables.DatasourceTablesInspected(
             datasource_id=datasource_id,
@@ -1540,6 +1543,40 @@ def invalidate_inspect_field_cache(session: Session, datasource_id: str) -> None
     )
 
 
+def get_cached_field_summary(
+    session: Session, datasource_id: str, table_name: str, field_name: str
+) -> InspectFieldResponse | None:
+    """Returns the stored summary of a field, or None if it is missing, expired, or computed with another cutoff."""
+    cached = session.get(tables.DatasourceFieldsInspected, (datasource_id, table_name, field_name))
+    if (
+        cached is None
+        or datetime.now(UTC) - cached.computed_at >= timedelta(seconds=flags.INSPECT_FIELD_CACHE_TTL_SECS)
+        or cached.max_distinct != flags.INSPECT_FIELD_MAX_DISTINCT
+    ):
+        return None
+    try:
+        return InspectFieldResponse.model_validate(cached.response)
+    except ValidationError:
+        # Stored by a release whose response schema differed.
+        return None
+
+
+def invalidate_changed_field_summaries(
+    session: Session, datasource_id: str, table_name: str, fields: Iterable[FieldMetadata]
+) -> None:
+    """Deletes the stored field summaries of a table whose field is gone or has a different data type."""
+    data_types = {field.field_name: field.data_type for field in fields}
+    rows = session.scalars(
+        select(tables.DatasourceFieldsInspected).where(
+            tables.DatasourceFieldsInspected.datasource_id == datasource_id,
+            tables.DatasourceFieldsInspected.table_name == table_name,
+        )
+    )
+    for row in rows:
+        if data_types.get(row.field_name) != row.response.get("data_type"):
+            session.delete(row)
+
+
 @router.get(
     "/datasources/{datasource_id}/inspect/{table_name}/fields/{field_name}",
     responses=DWH_ERROR_RESPONSES,
@@ -1558,16 +1595,12 @@ def inspect_field_in_datasource(
     - Numeric, date, and timestamp fields: the smallest and largest values.
     - Other fields: no summary.
 
-    Summaries are stored and reused until they expire or the data source is updated. A summary that takes too long to
-    compute returns reason `timeout` and is not stored.
+    Summaries are stored and reused until they expire or the data source is updated, except string values, which are
+    never stored. A summary that takes too long to compute returns reason `timeout` and is not stored.
     """
     datasource_id = datasource.id
-    if (
-        not refresh
-        and (cached := session.get(tables.DatasourceFieldsInspected, (datasource_id, table_name, field_name)))
-        and datetime.now(UTC) - cached.computed_at < timedelta(seconds=flags.INSPECT_FIELD_CACHE_TTL_SECS)
-    ):
-        return InspectFieldResponse.model_validate(cached.response)
+    if not refresh and (cached := get_cached_field_summary(session, datasource_id, table_name, field_name)):
+        return cached
 
     config = datasource.get_config()
     if config.dwh.driver == "none":
@@ -1575,6 +1608,9 @@ def inspect_field_in_datasource(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only remote datasources may be inspected.",
         )
+
+    # End the transaction so that its connection returns to the pool during the warehouse work.
+    session.commit()
 
     # A timeout before the data type is known propagates as a DwhTimeoutError (424).
     timed_out = False
@@ -1594,8 +1630,9 @@ def inspect_field_in_datasource(
         field_name=field_name, data_type=data_type, computed_at=datetime.now(UTC), summary=summary
     )
 
-    # Timeouts are not stored so that the next request tries again.
-    if not timed_out:
+    # Timeouts are not stored so that the next request tries again. String values are customer data, so they are not
+    # stored either.
+    if not timed_out and not isinstance(summary, ExemplarsSummary):
         session.execute(
             pg_insert(tables.DatasourceFieldsInspected)
             .values(
@@ -1604,10 +1641,15 @@ def inspect_field_in_datasource(
                 field_name=field_name,
                 response=response.model_dump(mode="json"),
                 computed_at=response.computed_at,
+                max_distinct=flags.INSPECT_FIELD_MAX_DISTINCT,
             )
             .on_conflict_do_update(
                 index_elements=["datasource_id", "table_name", "field_name"],
-                set_={"response": response.model_dump(mode="json"), "computed_at": response.computed_at},
+                set_={
+                    "response": response.model_dump(mode="json"),
+                    "computed_at": response.computed_at,
+                    "max_distinct": flags.INSPECT_FIELD_MAX_DISTINCT,
+                },
             )
         )
         session.commit()

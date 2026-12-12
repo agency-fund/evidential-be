@@ -696,22 +696,33 @@ class DwhSession:
         data_type = DataType.match(column.type)
         if data_type not in queries.EXEMPLAR_DATA_TYPES | queries.EXTENT_DATA_TYPES:
             return NoSummary(kind="none", reason=NoSummaryReason.UNSUPPORTED_TYPE)
-        if dwh_utils.is_postgres(self._engine.url):
-            # Our deadline stops waiting but cannot cancel a query, so have the warehouse cancel it. This applies for
-            # the rest of this DwhSession, whose transaction is never committed.
-            timeout_ms = str(max(1, int(self._timeout_secs * 1000)))
-            self._session.execute(select(func.set_config("statement_timeout", timeout_ms, True)))
         return queries.summarize_field(
-            self._session, column, data_type, max_exemplars=max_exemplars, max_distinct=max_distinct
+            self._session,
+            column,
+            data_type,
+            max_exemplars=max_exemplars,
+            max_distinct=max_distinct,
+            before_query=self._limit_next_query_blocking,
         )
+
+    def _limit_next_query_blocking(self) -> None:
+        """Has Postgres and Redshift cancel the next query when this block's deadline passes.
+
+        Our deadline stops waiting but cannot cancel a query. The setting lasts for the rest of this DwhSession, whose
+        transaction is never committed, so call this before each query to give it only the time left.
+        """
+        if not dwh_utils.is_postgres(self._engine.url):
+            return
+        remaining_ms = str(max(1, int(self._timeout.remaining * 1000)))
+        self._session.execute(select(func.set_config("statement_timeout", remaining_ms, True)))
 
     def summarize_field(
         self, table_name: str, field_name: str, *, max_exemplars: int, max_distinct: int
     ) -> FieldSummary:
         """Summarize the values of a field, as hints for building filters. See queries.summarize_field.
 
-        Fields whose data type has no summary return unsupported_type without querying. On Postgres and Redshift, this
-        block's timeout also becomes the statement_timeout.
+        Fields whose data type has no summary return unsupported_type without querying. On Postgres and Redshift, each
+        query's statement_timeout is the time left before this block's deadline.
 
         Args:
             table_name: Name of the table. Only unqualified table names are supported.

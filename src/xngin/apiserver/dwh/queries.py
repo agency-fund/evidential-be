@@ -5,12 +5,14 @@ The Session these take is DwhSession's own, handed over on its helper thread. Ap
 reaches these only through the DwhSession methods; tests call them directly with a test Session.
 """
 
-from collections.abc import Mapping, Sequence
+import math
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import (
     Column,
+    Executable,
     Float,
     Integer,
     Label,
@@ -20,6 +22,7 @@ from sqlalchemy import (
     literal,
     select,
 )
+from sqlalchemy.engine import Result
 from sqlalchemy.engine.row import RowMapping
 from sqlalchemy.orm import Session
 
@@ -162,7 +165,13 @@ def find_field(sa_table: Table, field_name: str) -> Column:
 
 
 def summarize_field(
-    session: Session, column: Column, data_type: DataType, *, max_exemplars: int, max_distinct: int
+    session: Session,
+    column: Column,
+    data_type: DataType,
+    *,
+    max_exemplars: int,
+    max_distinct: int,
+    before_query: Callable[[], None] = lambda: None,
 ) -> FieldSummary:
     """Summarizes the values of column as hints for building filters.
 
@@ -170,33 +179,36 @@ def summarize_field(
     - Numeric, date, and timestamp fields: min, max, and null count.
     - Other types: unsupported_type, without querying.
 
-    A table with no rows returns empty.
+    A table with no rows returns empty. before_query is called before each query.
     """
+
+    def execute(stmt: Executable) -> Result:
+        before_query()
+        return session.execute(stmt)
+
     if data_type in EXEMPLAR_DATA_TYPES:
-        return _summarize_exemplars(session, column, max_exemplars=max_exemplars, max_distinct=max_distinct)
+        return _summarize_exemplars(execute, column, max_exemplars=max_exemplars, max_distinct=max_distinct)
     if data_type in EXTENT_DATA_TYPES:
-        return _summarize_extent(session, column, data_type)
+        return _summarize_extent(execute, column, data_type)
     return NoSummary(kind="none", reason=NoSummaryReason.UNSUPPORTED_TYPE)
 
 
-def _table_is_empty(session: Session, column: Column) -> bool:
-    return session.execute(select(literal(1)).select_from(column.table).limit(1)).first() is None
-
-
-def _summarize_exemplars(session: Session, column: Column, *, max_exemplars: int, max_distinct: int) -> FieldSummary:
+def _summarize_exemplars(
+    execute: Callable[[Executable], Result], column: Column, *, max_exemplars: int, max_distinct: int
+) -> FieldSummary:
     # Postgres has no approximate distinct count. Counting a DISTINCT limited to max_distinct + 1 rows is portable,
     # and exact up to the cutoff.
     capped_distinct = select(column).where(column.is_not(None)).distinct().limit(max_distinct + 1).subquery()
-    n_distinct = session.execute(select(func.count()).select_from(capped_distinct)).scalar_one()
+    n_distinct = execute(select(func.count()).select_from(capped_distinct)).scalar_one()
     if n_distinct == 0:
-        if _table_is_empty(session, column):
+        if execute(select(literal(1)).select_from(column.table).limit(1)).first() is None:
             return NoSummary(kind="none", reason=NoSummaryReason.EMPTY)
         return ExemplarsSummary(kind="exemplars", values=[], truncated=False, approx_distinct=0)
     if n_distinct > max_distinct:
         return NoSummary(kind="none", reason=NoSummaryReason.HIGH_CARDINALITY)
 
     value_count = func.count().label("value_count")
-    rows = session.execute(
+    rows = execute(
         select(column, value_count)
         .where(column.is_not(None))
         .group_by(column)
@@ -209,8 +221,8 @@ def _summarize_exemplars(session: Session, column: Column, *, max_exemplars: int
     )
 
 
-def _summarize_extent(session: Session, column: Column, data_type: DataType) -> FieldSummary:
-    n_rows, n_values, min_, max_ = session.execute(
+def _summarize_extent(execute: Callable[[Executable], Result], column: Column, data_type: DataType) -> FieldSummary:
+    n_rows, n_values, min_, max_ = execute(
         select(func.count(), func.count(column), func.min(column), func.max(column))
     ).one()
     if n_rows == 0:
@@ -237,5 +249,7 @@ def _extent_value(value: object, data_type: DataType) -> int | float | str | Non
             case DataType.INTEGER:
                 return int(value)
             case _:
-                return float(value)
+                # Postgres double precision and numeric allow NaN and Infinity, which JSON cannot represent.
+                as_float = float(value)
+                return as_float if math.isfinite(as_float) else None
     raise TypeError(f"Unexpected {type(value).__name__} value for a {data_type} field.")

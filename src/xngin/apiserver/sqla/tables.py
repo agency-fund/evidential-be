@@ -474,7 +474,8 @@ class DatasourceTablesInspected(Base):
 class DatasourceFieldsInspected(Base):
     """Stores the most recent summary of the values of a field in a datasource table.
 
-    Rows are deleted when the datasource is updated, so a summary never outlives the connection settings it came from.
+    Summaries listing string values are never stored, because the values are customer data. Rows are deleted when the
+    datasource is updated, so a summary never outlives the connection settings it came from.
     """
 
     __tablename__ = "datasource_fields_inspected"
@@ -487,6 +488,8 @@ class DatasourceFieldsInspected(Base):
     response: Mapped[dict] = mapped_column(postgresql.JSONB)
     # Same as response["computed_at"]. A column so that freshness checks don't parse the response.
     computed_at: Mapped[datetime] = mapped_column()
+    # The distinct-value cutoff the summary was computed with. A summary computed with another cutoff is recomputed.
+    max_distinct: Mapped[int] = mapped_column()
 
 
 class ArmAssignment(Base):

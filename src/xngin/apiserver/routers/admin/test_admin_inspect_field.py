@@ -1,13 +1,17 @@
 """Tests of the field inspection endpoint, which summarizes a field's values for the filter builder."""
 
+import math
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy
-from sqlalchemy import Engine, event, select, text, update
+from sqlalchemy import Column, Double, Engine, MetaData, Table, event, insert, select, text, update
 from sqlalchemy.orm import Session
 
+from xngin.apiserver import database
+from xngin.apiserver.dwh import queries
 from xngin.apiserver.routers.admin.admin_api_types import (
     CreateDatasourceRequest,
     CreateOrganizationRequest,
@@ -223,17 +227,27 @@ def test_inspect_field_timeout_returns_no_summary_and_is_not_cached(
     assert cached_rows(xngin_session, datasource_id) == []
 
 
-def test_inspect_field_sets_postgres_statement_timeout(aclient: AdminAPIClient, datasource_id, mocker):
-    observed = []
+def test_inspect_field_limits_each_query_to_the_time_left(aclient: AdminAPIClient, datasource_id, mocker):
+    observed_ms = []
 
-    def show_statement_timeout(session: Session, *_args, **_kwargs):
-        observed.append(session.execute(text("SHOW statement_timeout")).scalar_one())
+    def record_statement_timeout(session: Session, *_args, before_query, **_kwargs):
+        for _ in range(2):
+            before_query()
+            observed_ms.append(
+                int(
+                    session.execute(
+                        text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")
+                    ).scalar_one()
+                )
+            )
+            time.sleep(0.05)
         return NoSummary(kind="none", reason=NoSummaryReason.EMPTY)
 
-    mocker.patch("xngin.apiserver.dwh.queries.summarize_field", show_statement_timeout)
+    mocker.patch("xngin.apiserver.dwh.queries.summarize_field", record_statement_timeout)
     mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_TIMEOUT_SECS", 7)
     aclient.inspect_field_in_datasource(datasource_id=datasource_id, table_name=TABLE, field_name="int_col")
-    assert observed == ["7s"]
+    first, second = observed_ms
+    assert 0 < second < first <= 7000
 
 
 def test_inspect_field_postgres_statement_timeout_returns_no_summary(aclient: AdminAPIClient, datasource_id, mocker):
@@ -285,3 +299,107 @@ def test_deleting_datasource_deletes_cached_fields(xngin_session: Session, aclie
     xngin_session.execute(sqlalchemy.delete(tables.Datasource).where(tables.Datasource.id == datasource_id))
     xngin_session.commit()
     assert cached_rows(xngin_session, datasource_id) == []
+
+
+def test_inspect_field_with_nan_and_infinity_returns_null_bounds(
+    aclient: AdminAPIClient, xngin_session: Session, datasource_id, queries_dwh_engine
+):
+    nan_table = Table("test_field_summary_nan", MetaData(), Column("x", Double))
+    nan_table.create(queries_dwh_engine)
+    try:
+        with queries_dwh_engine.begin() as conn:
+            conn.execute(insert(nan_table), [{"x": 1.0}, {"x": math.nan}, {"x": -math.inf}])
+        response = aclient.inspect_field_in_datasource(
+            datasource_id=datasource_id, table_name=nan_table.name, field_name="x"
+        ).data
+    finally:
+        nan_table.drop(queries_dwh_engine)
+    # Postgres sorts NaN above every number, so the max is NaN and the min is -Infinity.
+    assert response.summary == ExtentSummary(kind="extent", min=None, max=None, null_count=0)
+    assert len(cached_rows(xngin_session, datasource_id)) == 1
+
+
+def test_inspect_field_unreadable_cache_row_recomputes(aclient: AdminAPIClient, xngin_session: Session, datasource_id):
+    first = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="int_col"
+    ).data
+    xngin_session.execute(
+        update(tables.DatasourceFieldsInspected)
+        .where(tables.DatasourceFieldsInspected.datasource_id == datasource_id)
+        .values(response={"written_by": "an older release"})
+    )
+    xngin_session.commit()
+
+    second = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="int_col"
+    ).data
+    assert second.summary == first.summary
+    assert second.computed_at > first.computed_at
+    [row] = cached_rows(xngin_session, datasource_id)
+    assert row.response["summary"] == first.summary.model_dump(mode="json")
+
+
+def test_inspect_field_cutoff_change_recomputes(aclient: AdminAPIClient, xngin_session: Session, datasource_id, mocker):
+    mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_MAX_DISTINCT", 2)
+    first = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="str_col"
+    ).data
+    assert first.summary == NoSummary(kind="none", reason=NoSummaryReason.HIGH_CARDINALITY)
+    assert len(cached_rows(xngin_session, datasource_id)) == 1
+
+    mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_MAX_DISTINCT", 3)
+    second = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="str_col"
+    ).data
+    assert isinstance(second.summary, ExemplarsSummary)
+
+
+def test_inspect_string_field_values_are_not_stored(aclient: AdminAPIClient, xngin_session: Session, datasource_id):
+    first = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="str_col"
+    ).data
+    assert isinstance(first.summary, ExemplarsSummary)
+    assert cached_rows(xngin_session, datasource_id) == []
+
+    second = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="str_col"
+    ).data
+    assert second.computed_at > first.computed_at
+
+
+def test_reinspecting_table_deletes_summaries_whose_type_changed(
+    aclient: AdminAPIClient, xngin_session: Session, datasource_id
+):
+    for field_name in ("int_col", "date_col"):
+        aclient.inspect_field_in_datasource(datasource_id=datasource_id, table_name=TABLE, field_name=field_name)
+    # Simulate int_col having been a bigint when its summary was computed.
+    stale = xngin_session.get(tables.DatasourceFieldsInspected, (datasource_id, TABLE, "int_col"))
+    assert stale is not None
+    stale.response = {**stale.response, "data_type": DataType.BIGINT}
+    xngin_session.commit()
+
+    aclient.inspect_table_in_datasource(datasource_id=datasource_id, table_name=TABLE, refresh=True)
+    assert [row.field_name for row in cached_rows(xngin_session, datasource_id)] == ["date_col"]
+
+
+def test_inspect_field_releases_app_database_transaction_during_warehouse_work(
+    aclient: AdminAPIClient, datasource_id, mocker
+):
+    summarize = queries.summarize_field
+    idle_in_transaction = []
+
+    def count_idle_in_transaction(*args, **kwargs):
+        with database.get_engine().connect() as conn:
+            idle_in_transaction.append(
+                conn.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                        "AND state = 'idle in transaction' AND pid <> pg_backend_pid()"
+                    )
+                ).scalar_one()
+            )
+        return summarize(*args, **kwargs)
+
+    mocker.patch("xngin.apiserver.dwh.queries.summarize_field", count_idle_in_transaction)
+    aclient.inspect_field_in_datasource(datasource_id=datasource_id, table_name=TABLE, field_name="int_col")
+    assert idle_in_transaction == [0]
