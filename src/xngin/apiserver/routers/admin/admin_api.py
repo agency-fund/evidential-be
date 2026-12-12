@@ -1548,17 +1548,18 @@ def get_cached_field_summary(
 ) -> InspectFieldResponse | None:
     """Returns the stored summary of a field, or None if it is missing, expired, or computed with another cutoff."""
     cached = session.get(tables.DatasourceFieldsInspected, (datasource_id, table_name, field_name))
-    if (
-        cached is None
-        or datetime.now(UTC) - cached.computed_at >= timedelta(seconds=flags.INSPECT_FIELD_CACHE_TTL_SECS)
-        or cached.max_distinct != flags.INSPECT_FIELD_MAX_DISTINCT
-    ):
+    if cached is None or cached.max_distinct != flags.INSPECT_FIELD_MAX_DISTINCT:
         return None
     try:
-        return InspectFieldResponse.model_validate(cached.response)
+        response = InspectFieldResponse.model_validate(cached.response)
     except ValidationError:
         # Stored by a release whose response schema differed.
         return None
+    timed_out = isinstance(response.summary, NoSummary) and response.summary.reason == NoSummaryReason.TIMEOUT
+    ttl = flags.INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS if timed_out else flags.INSPECT_FIELD_CACHE_TTL_SECS
+    if datetime.now(UTC) - cached.computed_at >= timedelta(seconds=ttl):
+        return None
+    return response
 
 
 def invalidate_changed_field_summaries(
@@ -1596,7 +1597,7 @@ def inspect_field_in_datasource(
     - Other fields: no summary.
 
     Summaries are stored and reused until they expire or the data source is updated, except string values, which are
-    never stored. A summary that takes too long to compute returns reason `timeout` and is not stored.
+    never stored. A summary that takes too long to compute returns reason `timeout`, which is reused for a few minutes.
     """
     datasource_id = datasource.id
     if not refresh and (cached := get_cached_field_summary(session, datasource_id, table_name, field_name)):
@@ -1613,7 +1614,6 @@ def inspect_field_in_datasource(
     session.commit()
 
     # A timeout before the data type is known propagates as a DwhTimeoutError (424).
-    timed_out = False
     with DwhSession.open(config.dwh, timeout=flags.INSPECT_FIELD_TIMEOUT_SECS) as dwh:
         data_type = dwh.get_field_data_type(table_name, field_name)
         try:
@@ -1622,17 +1622,16 @@ def inspect_field_in_datasource(
                 field_name,
                 max_exemplars=flags.INSPECT_FIELD_MAX_EXEMPLARS,
                 max_distinct=flags.INSPECT_FIELD_MAX_DISTINCT,
+                max_bytes_billed=flags.INSPECT_FIELD_MAX_BYTES_BILLED,
             )
         except DwhTimeoutError:
             summary = NoSummary(kind="none", reason=NoSummaryReason.TIMEOUT)
-            timed_out = True
     response = InspectFieldResponse(
         field_name=field_name, data_type=data_type, computed_at=datetime.now(UTC), summary=summary
     )
 
-    # Timeouts are not stored so that the next request tries again. String values are customer data, so they are not
-    # stored either.
-    if not timed_out and not isinstance(summary, ExemplarsSummary):
+    # String values are customer data, so they are not stored.
+    if not isinstance(summary, ExemplarsSummary):
         session.execute(
             pg_insert(tables.DatasourceFieldsInspected)
             .values(

@@ -206,7 +206,7 @@ def test_inspect_field_refresh_recomputes(aclient: AdminAPIClient, xngin_session
     assert row.computed_at == second.computed_at
 
 
-def test_inspect_field_timeout_returns_no_summary_and_is_not_cached(
+def test_inspect_field_timeout_returns_no_summary_and_is_reused_briefly(
     aclient: AdminAPIClient, xngin_session: Session, datasource_id, mocker
 ):
     release = threading.Event()
@@ -214,7 +214,7 @@ def test_inspect_field_timeout_returns_no_summary_and_is_not_cached(
     def stall(*_args, **_kwargs):
         release.wait()
 
-    mocker.patch("xngin.apiserver.dwh.queries.summarize_field", stall)
+    stalled = mocker.patch("xngin.apiserver.dwh.queries.summarize_field", side_effect=stall)
     mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_TIMEOUT_SECS", 2)
     try:
         response = aclient.inspect_field_in_datasource(
@@ -224,15 +224,30 @@ def test_inspect_field_timeout_returns_no_summary_and_is_not_cached(
         release.set()
     assert response.data_type == DataType.INTEGER
     assert response.summary == NoSummary(kind="none", reason=NoSummaryReason.TIMEOUT)
-    assert cached_rows(xngin_session, datasource_id) == []
+    assert len(cached_rows(xngin_session, datasource_id)) == 1
+
+    # Within the timeout TTL, the timeout is returned without starting another warehouse query.
+    again = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="int_col"
+    ).data
+    assert again == response
+    assert stalled.call_count == 1
+
+    # Once it expires, the summary is computed again.
+    mocker.stopall()
+    mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS", 0)
+    recomputed = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="int_col"
+    ).data
+    assert isinstance(recomputed.summary, ExtentSummary)
 
 
 def test_inspect_field_limits_each_query_to_the_time_left(aclient: AdminAPIClient, datasource_id, mocker):
     observed_ms = []
 
-    def record_statement_timeout(session: Session, *_args, before_query, **_kwargs):
+    def record_statement_timeout(session: Session, *_args, query_options, **_kwargs):
         for _ in range(2):
-            before_query()
+            assert query_options() == {}
             observed_ms.append(
                 int(
                     session.execute(

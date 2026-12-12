@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Self
+from typing import Any, Self
 
 import sqlalchemy
 from google.cloud import bigquery
@@ -689,7 +689,7 @@ class DwhSession:
         return self._on_worker("inspecting a table", self._get_field_data_type_blocking, table_name, field_name)
 
     def _summarize_field_blocking(
-        self, table_name: str, field_name: str, max_exemplars: int, max_distinct: int
+        self, table_name: str, field_name: str, max_exemplars: int, max_distinct: int, max_bytes_billed: int
     ) -> FieldSummary:
         sa_table = self._inspect_table_blocking(table_name)
         column = queries.find_field(sa_table, field_name)
@@ -702,33 +702,41 @@ class DwhSession:
             data_type,
             max_exemplars=max_exemplars,
             max_distinct=max_distinct,
-            before_query=self._limit_next_query_blocking,
+            query_options=lambda: self._limit_next_query_blocking(max_bytes_billed),
         )
 
-    def _limit_next_query_blocking(self) -> None:
-        """Has Postgres and Redshift cancel the next query when this block's deadline passes.
+    def _limit_next_query_blocking(self, max_bytes_billed: int) -> dict[str, Any]:
+        """Has the warehouse cancel the next query when this block's deadline passes, and returns its execution options.
 
-        Our deadline stops waiting but cannot cancel a query. The setting lasts for the rest of this DwhSession, whose
-        transaction is never committed, so call this before each query to give it only the time left.
+        Our deadline stops waiting but cannot cancel a query, so call this before each query to give it only the time
+        left:
+        - BigQuery: returns a job_config with that job timeout. It also refuses, without billing, a query that would
+          scan more than max_bytes_billed.
+        - Postgres and Redshift: sets statement_timeout, which lasts for the rest of this DwhSession because its
+          transaction is never committed.
         """
-        if not dwh_utils.is_postgres(self._engine.url):
-            return
-        remaining_ms = str(max(1, int(self._timeout.remaining * 1000)))
-        self._session.execute(select(func.set_config("statement_timeout", remaining_ms, True)))
+        remaining_ms = max(1, int(self._timeout.remaining * 1000))
+        if isinstance(self._dwh_config, BqDsn):
+            job_config = bigquery.QueryJobConfig(job_timeout_ms=remaining_ms, maximum_bytes_billed=max_bytes_billed)
+            return {"job_config": job_config}
+        if dwh_utils.is_postgres(self._engine.url):
+            self._session.execute(select(func.set_config("statement_timeout", str(remaining_ms), True)))
+        return {}
 
     def summarize_field(
-        self, table_name: str, field_name: str, *, max_exemplars: int, max_distinct: int
+        self, table_name: str, field_name: str, *, max_exemplars: int, max_distinct: int, max_bytes_billed: int
     ) -> FieldSummary:
         """Summarize the values of a field, as hints for building filters. See queries.summarize_field.
 
-        Fields whose data type has no summary return unsupported_type without querying. On Postgres and Redshift, each
-        query's statement_timeout is the time left before this block's deadline.
+        Fields whose data type has no summary return unsupported_type without querying. On BigQuery, Postgres, and
+        Redshift, the warehouse cancels each query when this block's deadline passes.
 
         Args:
             table_name: Name of the table. Only unqualified table names are supported.
             field_name: Name of the field.
             max_exemplars: The most string values to return.
             max_distinct: String fields with more distinct values than this return no values.
+            max_bytes_billed: BigQuery refuses, without billing, any query that would scan more bytes than this.
 
         Raises:
             CannotFindTableError: If the table does not exist.
@@ -742,6 +750,7 @@ class DwhSession:
             field_name,
             max_exemplars,
             max_distinct,
+            max_bytes_billed,
         )
 
     def _list_tables_blocking(self) -> list[str]:

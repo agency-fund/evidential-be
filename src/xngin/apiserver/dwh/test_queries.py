@@ -1,7 +1,7 @@
 """Tests for queries.py."""
 
 import pytest
-from sqlalchemy import Table, text
+from sqlalchemy import Table, event, text
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
@@ -315,3 +315,29 @@ def test_find_field_rejects_missing_field(field_summary_tables):
         DwhColumnNotFoundError, match="The field 'nope' does not exist in the table 'test_field_summary'"
     ):
         find_field(field_summary_tables.table, "nope")
+
+
+def test_summarize_field_applies_query_options_to_each_query(
+    queries_dwh_engine, queries_dwh_session, field_summary_tables
+):
+    observed = []
+
+    def capture(_conn, _cursor, _statement, _parameters, context, _executemany):
+        observed.append(context.execution_options.get("marker"))
+
+    calls = iter(range(100))
+    event.listen(queries_dwh_engine, "before_cursor_execute", capture)
+    try:
+        column = find_field(field_summary_tables.table, "str_col")
+        summarize_field(
+            queries_dwh_session,
+            column,
+            DataType.CHARACTER_VARYING,
+            max_exemplars=100,
+            max_distinct=1000,
+            query_options=lambda: {"marker": next(calls)},
+        )
+    finally:
+        event.remove(queries_dwh_engine, "before_cursor_execute", capture)
+    # The distinct count and the top values each get fresh options.
+    assert observed == [0, 1]

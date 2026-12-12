@@ -9,6 +9,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     Column,
@@ -171,7 +172,7 @@ def summarize_field(
     *,
     max_exemplars: int,
     max_distinct: int,
-    before_query: Callable[[], None] = lambda: None,
+    query_options: Callable[[], Mapping[str, Any]] = dict,
 ) -> FieldSummary:
     """Summarizes the values of column as hints for building filters.
 
@@ -179,12 +180,11 @@ def summarize_field(
     - Numeric, date, and timestamp fields: min, max, and null count.
     - Other types: unsupported_type, without querying.
 
-    A table with no rows returns empty. before_query is called before each query.
+    A table with no rows returns empty. query_options is called before each query and returns its execution options.
     """
 
     def execute(stmt: Executable) -> Result:
-        before_query()
-        return session.execute(stmt)
+        return session.execute(stmt, execution_options=query_options())
 
     if data_type in EXEMPLAR_DATA_TYPES:
         return _summarize_exemplars(execute, column, max_exemplars=max_exemplars, max_distinct=max_distinct)
