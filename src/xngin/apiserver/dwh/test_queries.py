@@ -306,6 +306,8 @@ def test_summarize_field_of_empty_table_is_empty(queries_dwh_session, field_summ
 
 @pytest.mark.parametrize("field_name", ["uuid_col", "bool_col", "tstz_col"])
 def test_summarize_field_of_unsupported_type(queries_dwh_session, field_summary_tables, field_name):
+    if field_name not in field_summary_tables.table.columns:
+        pytest.skip(f"{field_name} exists only on Postgres.")
     summary = summarize(queries_dwh_session, field_summary_tables.table, field_name)
     assert summary == NoSummary(kind="none", reason=NoSummaryReason.UNSUPPORTED_TYPE)
 

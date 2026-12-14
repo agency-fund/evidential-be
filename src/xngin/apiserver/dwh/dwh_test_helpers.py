@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import pytest
@@ -194,36 +194,35 @@ def _use_schema(engine: Engine, schema: str):
             dbapi_connection.autocommit = existing_autocommit
 
 
-FIELD_SUMMARY_METADATA = MetaData()
-
-
-def _field_summary_columns() -> list[Column]:
-    return [
+def _field_summary_table(metadata: MetaData, name: str, db_type: DbType) -> Table:
+    columns: list[Column] = [
         Column("id", Integer, primary_key=True, autoincrement=False),
         Column("str_col", String),
         Column("all_null_str_col", String),
         Column("int_col", Integer),
         Column("bigint_col", BigInteger),
-        Column("double_col", Double),
-        Column("numeric_col", Numeric),
+        # BigQuery has no DOUBLE type; its double precision type is FLOAT64.
+        Column("double_col", Double().with_variant(Float(), "bigquery")),
+        # Redshift's default NUMERIC has no fractional digits.
+        Column("numeric_col", Numeric(10, 2)),
         Column("date_col", Date),
         Column("ts_col", DateTime),
         Column("all_null_int_col", Integer),
         Column("tstz_col", DateTime(timezone=True)),
-        Column("uuid_col", Uuid),
         Column("bool_col", Boolean),
     ]
+    # Redshift has no uuid type, and BigQuery stores UUIDs as strings.
+    if db_type == DbType.PG:
+        columns.append(Column("uuid_col", Uuid))
+    return Table(name, metadata, *columns)
 
-
-FIELD_SUMMARY_TABLE = Table("test_field_summary", FIELD_SUMMARY_METADATA, *_field_summary_columns())
-FIELD_SUMMARY_EMPTY_TABLE = Table("test_field_summary_empty", FIELD_SUMMARY_METADATA, *_field_summary_columns())
 
 # Beyond 2**53, so a JSON number would lose precision.
 BIG_POSITIVE = 2**53 + 1
 BIG_NEGATIVE = -(2**53) - 3
 
 # str_col has b twice, a and c once each, and one NULL.
-FIELD_SUMMARY_ROWS = [
+FIELD_SUMMARY_ROWS: list[dict[str, Any]] = [
     {
         "id": 1,
         "str_col": "b",
@@ -361,12 +360,22 @@ def fixture_queries_dwh_session(queries_dwh_engine):
 
 @pytest.fixture(name="field_summary_tables", scope="module")
 def fixture_field_summary_tables(queries_dwh_engine):
-    """Create FIELD_SUMMARY_TABLE with FIELD_SUMMARY_ROWS, and FIELD_SUMMARY_EMPTY_TABLE with no rows."""
-    FIELD_SUMMARY_METADATA.drop_all(queries_dwh_engine)
-    FIELD_SUMMARY_METADATA.create_all(queries_dwh_engine)
+    """Create a table with FIELD_SUMMARY_ROWS, and an empty table with the same columns.
+
+    The tables have uuid_col only on Postgres.
+    """
+    db_type = get_queries_test_uri().db_type
+    metadata = MetaData()
+    tables = FieldSummaryTables(
+        _field_summary_table(metadata, "test_field_summary", db_type),
+        _field_summary_table(metadata, "test_field_summary_empty", db_type),
+    )
+    rows = [{key: value for key, value in row.items() if key in tables.table.columns} for row in FIELD_SUMMARY_ROWS]
+    metadata.drop_all(queries_dwh_engine)
+    metadata.create_all(queries_dwh_engine)
     with queries_dwh_engine.begin() as conn:
-        conn.execute(insert(FIELD_SUMMARY_TABLE), FIELD_SUMMARY_ROWS)
+        conn.execute(insert(tables.table), rows)
     try:
-        yield FieldSummaryTables(FIELD_SUMMARY_TABLE, FIELD_SUMMARY_EMPTY_TABLE)
+        yield tables
     finally:
-        FIELD_SUMMARY_METADATA.drop_all(queries_dwh_engine)
+        metadata.drop_all(queries_dwh_engine)
