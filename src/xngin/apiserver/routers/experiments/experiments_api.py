@@ -3,12 +3,13 @@ This module defines the public API for clients to integrate with experiments.
 (See admin_api.py for Evidential UI-facing endpoints.)
 """
 
+import itertools
 from collections.abc import Generator, Iterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Annotated, Any, cast
 
-import orjson
+import pydantic_core
 from annotated_types import Ge, Le
 from fastapi import (
     APIRouter,
@@ -114,29 +115,21 @@ def _stream_experiment_assignments_response(
     balance_check = ExperimentStorageConverter(experiment).get_balance_check()
     yield (
         b'{"balance_check":'
-        + orjson.dumps(None if balance_check is None else balance_check.model_dump(mode="json"))
+        + pydantic_core.to_json(balance_check, inf_nan_mode="null")
         + b',"experiment_id":'
-        + orjson.dumps(experiment.id)
+        + pydantic_core.to_json(experiment.id)
         + b',"assignments":['
     )
 
     sample_size = 0
-    buffered = 0
-    needs_comma = False
-    batch: list[bytes] = []
-    for assignment in assignments:
-        if needs_comma:
-            batch.append(b",")
-        batch.append(orjson.dumps(assignment))
-        needs_comma = True
-        sample_size += 1
-        buffered += 1
-        if buffered == JSON_STREAM_ROWS_PER_YIELD:
-            yield b"".join(batch)
-            batch.clear()
-            buffered = 0
+    first_batch = True
+    for batch in itertools.batched(assignments, JSON_STREAM_ROWS_PER_YIELD, strict=False):
+        serialized = pydantic_core.to_json(batch, inf_nan_mode="null")[1:-1]
+        yield serialized if first_batch else b"," + serialized
+        first_batch = False
+        sample_size += len(batch)
 
-    yield b"".join(batch) + b'],"sample_size":' + str(sample_size).encode() + b"}"
+    yield b'],"sample_size":' + str(sample_size).encode() + b"}"
 
 
 @router.get(

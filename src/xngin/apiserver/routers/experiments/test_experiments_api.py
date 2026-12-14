@@ -1,9 +1,10 @@
 import csv
-from collections.abc import Sequence
+import json
+from collections.abc import Generator, Sequence
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from io import StringIO
-from typing import TYPE_CHECKING, TypeIs
+from typing import TYPE_CHECKING, Any, TypeIs, cast
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -17,6 +18,7 @@ from xngin.apiserver.routers.common_api_types import (
     AnyFrequentistDesignSpec,
     Arm,
     ArmBandit,
+    AssignmentTypedDict,
     BaseDesignSpec,
     CMABContextInputRequest,
     CMABExperimentSpec,
@@ -28,6 +30,7 @@ from xngin.apiserver.routers.common_api_types import (
     ExperimentConfig,
     ExperimentsType,
     Filter,
+    GetExperimentAssignmentsResponse,
     GetParticipantAssignmentResponse,
     LikelihoodTypes,
     MABDwhExperimentSpec,
@@ -47,6 +50,7 @@ from xngin.apiserver.routers.common_enums import (
     StopAssignmentReason,
     UpdateTypeNormal,
 )
+from xngin.apiserver.routers.experiments import experiments_api
 from xngin.apiserver.routers.experiments.test_experiments_common import insert_experiment_and_arms
 from xngin.apiserver.sqla import tables
 from xngin.apiserver.testing.experiments_api_client import ExperimentsAPIClientNotDefaultStatusError
@@ -1851,3 +1855,56 @@ def test_record_bandit_outcome_rejected_for_mab_dwh(xngin_session, testing_datas
     )
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.content
     assert "pulls its outcomes from a connected data warehouse" in response.text
+
+
+@pytest.mark.parametrize("row_count", [0, 1, 2, 5])
+def test_stream_experiment_assignments_response_batching(monkeypatch: pytest.MonkeyPatch, row_count: int):
+    """Streaming serializer emits valid JSON across empty, single, exact-batch, and multi-batch streams."""
+    monkeypatch.setattr(experiments_api, "JSON_STREAM_ROWS_PER_YIELD", 2)
+
+    experiment = tables.Experiment(
+        id="exp_stream_test",
+        balance_check={
+            "f_statistic": 1.25,
+            "numerator_df": 2,
+            "denominator_df": 100,
+            "p_value": 0.42,
+            "balance_ok": True,
+        }
+        if row_count > 0
+        else None,
+    )
+    created_at = datetime(2026, 12, 14, 12, 0, 0, 123456, tzinfo=UTC)
+
+    def _rows() -> Generator[AssignmentTypedDict]:
+        for i in range(row_count):
+            yield cast(
+                AssignmentTypedDict,
+                {
+                    "participant_id": f"p_{i}",
+                    "arm_id": "arm_1",
+                    "arm_name": "control",
+                    "created_at": created_at,
+                    "strata": [{"field_name": "gender", "strata_value": "F"}],
+                    "observed_at": None,
+                    "outcome": float("nan") if i == 1 else None,
+                    "context_values": None,
+                },
+            )
+
+    payload = b"".join(experiments_api._stream_experiment_assignments_response(experiment, _rows()))
+    parsed_raw: dict[str, Any] = json.loads(payload)
+    assert parsed_raw["sample_size"] == row_count
+    if row_count >= 2:
+        assert parsed_raw["assignments"][1]["outcome"] is None
+
+    validated = GetExperimentAssignmentsResponse.model_validate_json(payload)
+    assert validated.experiment_id == "exp_stream_test"
+    assert validated.sample_size == row_count
+    assert [a.participant_id for a in validated.assignments] == [f"p_{i}" for i in range(row_count)]
+    if row_count > 0:
+        assert validated.balance_check is not None
+        assert validated.balance_check.balance_ok is True
+        assert validated.assignments[0].created_at == created_at
+    else:
+        assert validated.balance_check is None

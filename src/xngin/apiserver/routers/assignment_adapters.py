@@ -6,8 +6,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 import numpy as np
-import orjson
 import pandas as pd
+import pydantic_core
 from pandas import DataFrame
 from psycopg.types.json import Jsonb
 from sqlalchemy import Table, insert
@@ -150,6 +150,9 @@ def bulk_insert_arm_assignments(
     xngin_session.execute(insert(tables.ArmStats).values(arm_stats_rows))
 
 
+_EMPTY_STRATA_JSONB = Jsonb([], dumps=lambda _: b"[]")
+
+
 def _bulk_insert(
     *,
     xngin_session: Session,
@@ -179,25 +182,29 @@ def _bulk_insert(
         for treatment_assignment, row in zip(assignments.treatment_ids, data, strict=True):
             row_mapping = row._mapping
 
-            # Output the participant's strata values as seen at this time of assignment.
-            # StrataTypedDict avoids the runtime overhead of Pydantic.
-            strata: list[StrataTypedDict] = [
-                {
-                    "field_name": column,
-                    "strata_value": str(row_mapping[column]) if _is_present_scalar(row_mapping[column]) else "NA",
-                }
-                for column in stratum_cols
-            ]
+            if stratum_cols:
+                # Output the participant's strata values as seen at this time of assignment.
+                # StrataTypedDict avoids the runtime overhead of Pydantic.
+                strata: list[StrataTypedDict] = [
+                    {
+                        "field_name": column,
+                        "strata_value": str(row_mapping[column]) if _is_present_scalar(row_mapping[column]) else "NA",
+                    }
+                    for column in stratum_cols
+                ]
+                strata_jsonb = Jsonb(strata, dumps=pydantic_core.to_json)
+            else:
+                strata_jsonb = _EMPTY_STRATA_JSONB
 
             arm_id = arm_ids[treatment_assignment]
             participant_id = str(row_mapping[participant_id_col])
             if cluster_key_col is None:
-                copy.write_row((experiment_id, participant_id, arm_id, Jsonb(strata, dumps=orjson.dumps)))
+                copy.write_row((experiment_id, participant_id, arm_id, strata_jsonb))
             else:
                 copy.write_row((
                     experiment_id,
                     participant_id,
                     str(row_mapping[cluster_key_col]),
                     arm_id,
-                    Jsonb(strata, dumps=orjson.dumps),
+                    strata_jsonb,
                 ))

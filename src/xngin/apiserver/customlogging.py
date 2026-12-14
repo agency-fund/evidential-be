@@ -12,7 +12,7 @@ if typing.TYPE_CHECKING:
     from loguru import Record as loguru_Record
 
 
-import orjson
+import pydantic_core
 from loguru import logger
 
 from xngin.apiserver import flags
@@ -147,12 +147,13 @@ def _record_to_railway_json(record: loguru_Record):
             "exc_msg": str(exc.value) if exc.value else None,
             "exc_tb": traceback.format_exception(exc.value, limit=15, chain=True) if exc.value else None,
         })
-    # default=str and OPT_NON_STR_KEYS avoids disappearing log lines if any context variables are of an unusual type.
+    # fallback=str avoids disappearing log lines if any context variables are of an unusual type; pydantic_core also
+    # stringifies non-str dict keys and serializes datetime, UUID, and arbitrary-precision ints natively.
     try:
-        return orjson.dumps(structured, default=str, option=orjson.OPT_NON_STR_KEYS).decode()
-    except orjson.JSONEncodeError:
-        # orjson rejects integers beyond 64 bits and strings that aren't valid UTF-8, and default= doesn't apply to
-        # either. json.dumps accepts both, so fall back to it rather than lose the line.
+        return pydantic_core.to_json(structured, fallback=str, inf_nan_mode="null").decode()
+    except pydantic_core.PydanticSerializationError:
+        # pydantic_core rejects strings that aren't valid UTF-8 (e.g. lone surrogates), and fallback= doesn't apply to
+        # them. json.dumps escapes them, so fall back to it rather than lose the line.
         return json.dumps(structured, default=str)
 
 
