@@ -1876,6 +1876,8 @@ def test_stream_experiment_assignments_response_batching(monkeypatch: pytest.Mon
     )
     created_at = datetime(2026, 12, 14, 12, 0, 0, 123456, tzinfo=UTC)
 
+    non_finite_outcomes = {1: float("nan"), 2: float("inf"), 3: float("-inf")}
+
     def _rows() -> Generator[AssignmentTypedDict]:
         for i in range(row_count):
             yield cast(
@@ -1887,7 +1889,7 @@ def test_stream_experiment_assignments_response_batching(monkeypatch: pytest.Mon
                     "created_at": created_at,
                     "strata": [{"field_name": "gender", "strata_value": "F"}],
                     "observed_at": None,
-                    "outcome": float("nan") if i == 1 else None,
+                    "outcome": non_finite_outcomes.get(i),
                     "context_values": None,
                 },
             )
@@ -1895,8 +1897,9 @@ def test_stream_experiment_assignments_response_batching(monkeypatch: pytest.Mon
     payload = b"".join(experiments_api._stream_experiment_assignments_response(experiment, _rows()))
     parsed_raw: dict[str, Any] = json.loads(payload)
     assert parsed_raw["sample_size"] == row_count
-    if row_count >= 2:
-        assert parsed_raw["assignments"][1]["outcome"] is None
+    for idx in non_finite_outcomes:
+        if row_count > idx:
+            assert parsed_raw["assignments"][idx]["outcome"] is None
 
     validated = GetExperimentAssignmentsResponse.model_validate_json(payload)
     assert validated.experiment_id == "exp_stream_test"

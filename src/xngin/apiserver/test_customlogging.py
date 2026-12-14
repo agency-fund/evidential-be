@@ -35,12 +35,15 @@ def test_railway_json_puts_context_at_top_level(records):
 
 def test_railway_json_serializes_values_json_does_not_support(records):
     started_at = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
+    run_id = UUID(int=1)
     logger.bind(
         started_at=started_at,
-        run_id=UUID(int=1),
-        counts={1: "one"},
+        run_id=run_id,
+        counts={1: "one", run_id: "uuid"},
         big=2**70,
         nan_value=float("nan"),
+        inf_value=float("inf"),
+        neg_inf_value=float("-inf"),
     ).info("hello")
 
     (record,) = records
@@ -48,18 +51,19 @@ def test_railway_json_serializes_values_json_does_not_support(records):
 
     assert structured["started_at"] == "2026-10-31T12:00:00Z"
     assert structured["run_id"] == "00000000-0000-0000-0000-000000000001"
-    assert structured["counts"] == {"1": "one"}
+    assert structured["counts"] == {"1": "one", "00000000-0000-0000-0000-000000000001": "uuid"}
     assert structured["big"] == 2**70
     assert structured["nan_value"] is None
+    assert structured["inf_value"] is None
+    assert structured["neg_inf_value"] is None
 
 
 def test_railway_json_falls_back_for_values_pydantic_core_rejects(records):
-    logger.bind(big=2**70, surrogate="\udc80").info("hello")
+    logger.bind(surrogate="\udc80").info("hello")
 
     (record,) = records
     structured = json.loads(customlogging._record_to_railway_json(record))
 
-    assert structured["big"] == 2**70
     assert structured["surrogate"] == "\udc80"
     assert structured["message"] == "hello"
 
