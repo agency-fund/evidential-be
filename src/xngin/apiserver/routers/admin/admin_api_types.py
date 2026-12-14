@@ -34,6 +34,7 @@ from xngin.apiserver.routers.common_api_types import (
 from xngin.apiserver.routers.common_enums import (
     DataType,
     FeedbackTag,
+    NoSummaryReason,
     SignupMode,
     SnapshotStatus,
 )
@@ -616,6 +617,73 @@ class InspectDatasourceTableResponse(ApiBaseModel):
         str | None,
         Field(description="Human-readable Google Sheets tab name."),
     ] = None
+
+
+class FieldValueCount(ApiBaseModel):
+    """A value of a field and the number of rows having it."""
+
+    value: Annotated[str, Field(description="The value, as a string.")]
+    count: Annotated[int, Field(description="The number of rows having this value.")]
+
+
+class ExemplarsSummary(ApiBaseModel):
+    """The most frequent non-null values of a string field."""
+
+    kind: Literal["exemplars"]
+    values: Annotated[
+        list[FieldValueCount],
+        Field(description="The most frequent non-null values, most frequent first."),
+    ]
+    truncated: Annotated[bool, Field(description="True when the field has more distinct values than are listed.")]
+    approx_distinct: Annotated[
+        int,
+        Field(description="The number of distinct non-null values."),
+    ]
+
+
+type ExtentValue = Annotated[
+    int | Annotated[float, Field(allow_inf_nan=False)] | str | None,
+    Field(
+        description=(
+            "The form depends on the field's data type:\n"
+            "- integer, double precision, and numeric: a number.\n"
+            "- bigint: the number as a string, because it may exceed the precision of a JSON number.\n"
+            "- date and timestamp: an ISO 8601 string.\n\n"
+            "Null when the field has no non-null values, or the value is not a finite number."
+        ),
+    ),
+]
+
+
+class ExtentSummary(ApiBaseModel):
+    """The range of the non-null values of a numeric, date, or timestamp field."""
+
+    kind: Literal["extent"]
+    min: ExtentValue
+    max: ExtentValue
+    null_count: Annotated[int, Field(description="The number of rows where the field is NULL.")]
+
+
+class NoSummary(ApiBaseModel):
+    """No summary is available for the field."""
+
+    kind: Literal["none"]
+    reason: NoSummaryReason
+
+
+type FieldSummary = Annotated[ExemplarsSummary | ExtentSummary | NoSummary, Field(discriminator="kind")]
+
+
+class InspectFieldResponse(ApiBaseModel):
+    """Summarizes the values of one field of a table, as hints for building filters.
+
+    Filters may use values that the summary does not list.
+    """
+
+    field_name: FieldName
+    data_type: DataType
+    computed_at: Annotated[datetime, Field(description="When the summary was computed (UTC).")]
+    summary: FieldSummary
 
 
 class ApiKeySummary(AdminApiBaseModel):

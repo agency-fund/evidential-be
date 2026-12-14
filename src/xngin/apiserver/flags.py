@@ -64,6 +64,20 @@ GSHEETS_DEMO_CREDS_BASE64 = os.environ.get("GSHEETS_DEMO_CREDS_BASE64", "")
 # This defends against remote warehouses, not against our own application database, which we assume does not stall.
 DWH_TIMEOUT_SECS = float(os.environ.get("XNGIN_DWH_TIMEOUT_SECS", "120"))
 
+# Settings for the field inspection endpoint, inspect_field_in_datasource.
+# Seconds it may spend on the data warehouse. Also the statement_timeout on Postgres and Redshift.
+INSPECT_FIELD_TIMEOUT_SECS = float(os.environ.get("XNGIN_INSPECT_FIELD_TIMEOUT_SECS", "10"))
+# Seconds a stored summary is returned without recomputing it.
+INSPECT_FIELD_CACHE_TTL_SECS = float(os.environ.get("XNGIN_INSPECT_FIELD_CACHE_TTL_SECS", str(24 * 60 * 60)))
+# Seconds a timeout is returned without trying again, so that repeated requests do not start more warehouse queries.
+INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS = float(os.environ.get("XNGIN_INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS", "300"))
+# BigQuery refuses, without billing, any query that would scan more bytes than this.
+INSPECT_FIELD_MAX_BYTES_BILLED = int(os.environ.get("XNGIN_INSPECT_FIELD_MAX_BYTES_BILLED", str(10 * 1024**3)))
+# The most string values returned for a field.
+INSPECT_FIELD_MAX_EXEMPLARS = int(os.environ.get("XNGIN_INSPECT_FIELD_MAX_EXEMPLARS", "100"))
+# String fields with more distinct values than this return no values.
+INSPECT_FIELD_MAX_DISTINCT = int(os.environ.get("XNGIN_INSPECT_FIELD_MAX_DISTINCT", "1000"))
+
 # Hosting providers may set hosted database URL as DATABASE_URL, so we use the same.
 DATABASE_URL = os.environ.get("DATABASE_URL")
 

@@ -4,13 +4,13 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Self
+from typing import Any, Self
 
 import sqlalchemy
 from google.cloud import bigquery
 from google.cloud.bigquery import dbapi as bigquery_dbapi
 from loguru import logger
-from sqlalchemy import ColumnElement, Engine, Inspector, event, text
+from sqlalchemy import ColumnElement, Engine, Inspector, event, func, select, text
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.engine.row import RowMapping
 from sqlalchemy.exc import NoSuchTableError
@@ -31,7 +31,9 @@ from xngin.apiserver.exceptions_common import (
     DwhTimeoutError,
     UnsupportedTableNameError,
 )
+from xngin.apiserver.routers.admin.admin_api_types import FieldSummary, NoSummary
 from xngin.apiserver.routers.common_api_types import DesignSpecMetricRequest, Filter
+from xngin.apiserver.routers.common_enums import DataType, NoSummaryReason
 from xngin.apiserver.settings import (
     SA_LOGGER_NAME_FOR_DWH,
     TIMEOUT_SECS_FOR_CUSTOMER_POSTGRES,
@@ -667,6 +669,88 @@ class DwhSession:
             outcome_column_names,
             filters,
             outcome_shifts,
+        )
+
+    def _get_field_data_type_blocking(self, table_name: str, field_name: str) -> DataType:
+        sa_table = self._inspect_table_blocking(table_name)
+        return DataType.match(queries.find_field(sa_table, field_name).type)
+
+    def get_field_data_type(self, table_name: str, field_name: str) -> DataType:
+        """Inspect a table and return the data type of one of its fields.
+
+        Args:
+            table_name: Name of the table. Only unqualified table names are supported.
+            field_name: Name of the field.
+
+        Raises:
+            CannotFindTableError: If the table does not exist.
+            DwhColumnNotFoundError: If the table has no such field.
+        """
+        return self._on_worker("inspecting a table", self._get_field_data_type_blocking, table_name, field_name)
+
+    def _summarize_field_blocking(
+        self, table_name: str, field_name: str, max_exemplars: int, max_distinct: int, max_bytes_billed: int
+    ) -> FieldSummary:
+        sa_table = self._inspect_table_blocking(table_name)
+        column = queries.find_field(sa_table, field_name)
+        data_type = DataType.match(column.type)
+        if data_type not in queries.EXEMPLAR_DATA_TYPES | queries.EXTENT_DATA_TYPES:
+            return NoSummary(kind="none", reason=NoSummaryReason.UNSUPPORTED_TYPE)
+        return queries.summarize_field(
+            self._session,
+            column,
+            data_type,
+            max_exemplars=max_exemplars,
+            max_distinct=max_distinct,
+            query_options=lambda: self._limit_next_query_blocking(max_bytes_billed),
+        )
+
+    def _limit_next_query_blocking(self, max_bytes_billed: int) -> dict[str, Any]:
+        """Has the warehouse cancel the next query when this block's deadline passes, and returns its execution options.
+
+        Our deadline stops waiting but cannot cancel a query, so call this before each query to give it only the time
+        left:
+        - BigQuery: returns a job_config with that job timeout. It also refuses, without billing, a query that would
+          scan more than max_bytes_billed.
+        - Postgres and Redshift: sets statement_timeout, which lasts for the rest of this DwhSession because its
+          transaction is never committed.
+        """
+        remaining_ms = max(1, int(self._timeout.remaining * 1000))
+        if isinstance(self._dwh_config, BqDsn):
+            job_config = bigquery.QueryJobConfig(job_timeout_ms=remaining_ms, maximum_bytes_billed=max_bytes_billed)
+            return {"job_config": job_config}
+        if dwh_utils.is_postgres(self._engine.url):
+            self._session.execute(select(func.set_config("statement_timeout", str(remaining_ms), True)))
+        return {}
+
+    def summarize_field(
+        self, table_name: str, field_name: str, *, max_exemplars: int, max_distinct: int, max_bytes_billed: int
+    ) -> FieldSummary:
+        """Summarize the values of a field, as hints for building filters. See queries.summarize_field.
+
+        Fields whose data type has no summary return unsupported_type without querying. On BigQuery, Postgres, and
+        Redshift, the warehouse cancels each query when this block's deadline passes.
+
+        Args:
+            table_name: Name of the table. Only unqualified table names are supported.
+            field_name: Name of the field.
+            max_exemplars: The most string values to return.
+            max_distinct: String fields with more distinct values than this return no values.
+            max_bytes_billed: BigQuery refuses, without billing, any query that would scan more bytes than this.
+
+        Raises:
+            CannotFindTableError: If the table does not exist.
+            DwhColumnNotFoundError: If the table has no such field.
+            DwhTimeoutError: If the block's deadline or the statement timeout expires.
+        """
+        return self._on_worker(
+            "summarizing a field",
+            self._summarize_field_blocking,
+            table_name,
+            field_name,
+            max_exemplars,
+            max_distinct,
+            max_bytes_billed,
         )
 
     def _list_tables_blocking(self) -> list[str]:
