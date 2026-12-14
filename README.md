@@ -8,7 +8,7 @@
 | src/xngin/apiserver/benchmarks/test\_draws\_perf.py                                |       91 |       62 |     32% |48, 52-93, 111-128, 143-159, 163, 171, 177-180, 192-215, 228-251, 264-278 |
 | src/xngin/apiserver/certs/certs.py                                                 |       16 |        9 |     44% |19-23, 37-44 |
 | src/xngin/apiserver/common\_field\_types.py                                        |       14 |        1 |     93% |        23 |
-| src/xngin/apiserver/customlogging.py                                               |      105 |       14 |     87% |26-27, 145, 161-162, 169, 207-216, 224-225 |
+| src/xngin/apiserver/customlogging.py                                               |      105 |       14 |     87% |26-27, 145, 162-163, 170, 208-217, 225-226 |
 | src/xngin/apiserver/database.py                                                    |       53 |        4 |     92% |40, 63, 69, 76 |
 | src/xngin/apiserver/dependencies.py                                                |       12 |        1 |     92% |        12 |
 | src/xngin/apiserver/dns/safe\_resolve.py                                           |       68 |       14 |     79% |47-58, 90, 113-114 |
@@ -63,12 +63,12 @@
 | src/xngin/apiserver/routers/common\_api\_types.py                                  |      459 |       25 |     95% |237, 239, 592, 594, 596, 653, 977, 980, 999, 1309, 1318, 1321-1322, 1332, 1334, 1344, 1346, 1364, 1697, 1704, 1894, 2080, 2082-2084 |
 | src/xngin/apiserver/routers/common\_enums.py                                       |      198 |       18 |     91% |67, 69, 95, 97, 99, 106, 161-162, 221, 276-279, 288, 327-328, 332, 364 |
 | src/xngin/apiserver/routers/devidp.py                                              |      188 |        1 |     99% |       282 |
-| src/xngin/apiserver/routers/experiments/experiments\_api.py                        |      106 |        4 |     96% |135-137, 359 |
+| src/xngin/apiserver/routers/experiments/experiments\_api.py                        |       99 |        1 |     99% |       352 |
 | src/xngin/apiserver/routers/experiments/experiments\_common.py                     |      507 |       27 |     95% |284, 405-406, 429, 507, 518, 560-561, 572, 607, 612, 714, 806-807, 832, 989, 993, 1019-1020, 1042-1044, 1159, 1235-1236, 1273, 1419 |
 | src/xngin/apiserver/routers/experiments/experiments\_common\_csv.py                |      118 |        6 |     95% |26, 32, 45, 142, 285-286 |
 | src/xngin/apiserver/routers/experiments/experiments\_dependencies.py               |       46 |        3 |     93% |56, 77, 84 |
 | src/xngin/apiserver/routers/experiments/property\_filters.py                       |       94 |        5 |     95% |94-95, 145, 157-158 |
-| src/xngin/apiserver/routers/experiments/test\_experiments\_api.py                  |      680 |        7 |     99% |80, 191-192, 1290, 1295-1296, 1335 |
+| src/xngin/apiserver/routers/experiments/test\_experiments\_api.py                  |      706 |        7 |     99% |84, 195-196, 1294, 1299-1300, 1339 |
 | src/xngin/apiserver/routers/experiments/test\_experiments\_common.py               |     1534 |        9 |     99% |287-288, 298, 1724-1726, 2313-2314, 2907 |
 | src/xngin/apiserver/routers/experiments/test\_property\_filters.py                 |       58 |        1 |     98% |        25 |
 | src/xngin/apiserver/routers/healthchecks\_api.py                                   |       32 |        1 |     97% |        55 |
@@ -123,7 +123,7 @@
 | src/xngin/xsecrets/secretservice.py                                                |       64 |        7 |     89% |37, 45-46, 51-52, 104, 126 |
 | src/xngin/xsecrets/test\_gcp\_kms\_provider.py                                     |      103 |       26 |     75% |40-42, 170-175, 182-189, 195-199, 206, 213-224 |
 | src/xngin/xsecrets/test\_nacl\_provider.py                                         |       48 |        1 |     98% |        25 |
-| **TOTAL**                                                                          | **25496** | **1285** | **95%** |           |
+| **TOTAL**                                                                          | **25523** | **1282** | **95%** |           |
 
 134 files skipped due to complete coverage.
 
