@@ -329,6 +329,7 @@ def create_experiment_impl(
                         filters=eligibility_filters,
                         desired_n_clusters=desired_n_clusters,
                         cluster_key=cluster_key,
+                        random_state=random_state,
                     )
                 else:
                     assert desired_n is not None  # covered by CreateExperimentRequest validation

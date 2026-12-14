@@ -1,7 +1,8 @@
 from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy
-from sqlalchemy import ColumnElement, Table, and_, or_, select, text
+from sqlalchemy import ColumnElement, Select, Table, and_, or_, select, text
 
 from xngin.apiserver.routers.common_api_types import Filter
 from xngin.apiserver.routers.common_enums import DataType, Relation
@@ -122,31 +123,30 @@ def compose_query(sa_table: Table, select_columns: set[str], filters: list[Colum
     return select(*columns).filter(*filters).order_by(custom_functions.Random(sa_table=sa_table)).limit(desired_n)
 
 
-def compose_cluster_query(
+def _get_cluster_column(sa_table: Table, cluster_key: str) -> ColumnElement:
+    # Checked here rather than by _resolve_columns() because the cluster column need not be among the selected columns.
+    if cluster_key not in sa_table.c:
+        raise ValueError(f"Column {cluster_key} not found in schema.")
+    return sa_table.c[cluster_key]
+
+
+def compose_eligible_clusters_query(sa_table: Table, filters: list[ColumnElement], cluster_key: str) -> Select[Any]:
+    """Builds a query for the distinct cluster IDs, in order, that have at least one row matching ``filters``."""
+    cluster_col = _get_cluster_column(sa_table, cluster_key)
+    # Label the column so callers can read it as row.cluster_key whatever the warehouse calls it, e.g. a dotted
+    # BigQuery RECORD sub-field.
+    return select(cluster_col.label("cluster_key")).filter(*filters).group_by(cluster_col).order_by(cluster_col)
+
+
+def compose_cluster_members_query(
     sa_table: Table,
     select_columns: set[str],
     filters: list[ColumnElement],
-    desired_n_clusters: int,
     cluster_key: str,
-):
-    """Builds a query that fetches rows belonging to a random sample of clusters."""
-    # cluster_key is validated separately because callers may sample on a column they don't select.
-    if cluster_key not in sa_table.c:
-        raise ValueError(f"Column {cluster_key} not found in schema.")
+    cluster_ids: Sequence[object],
+) -> Select[Any]:
+    """Builds a query for the rows matching ``filters`` that belong to one of the ``cluster_ids``."""
+    cluster_col = _get_cluster_column(sa_table, cluster_key)
     columns = _resolve_columns(sa_table, select_columns)
-
-    # Sample the clusters from those that have at least one row matching the filters. We label the cluster key because
-    # sqlalchemy-bigquery rewrites "." to "_" in subquery column labels, so a dotted column (a RECORD sub-field) can't
-    # be referenced by its original name from the outer query.
-    cluster_col = sa_table.c[cluster_key]
-    eligible_clusters = select(cluster_col.label("cluster_key")).filter(*filters).group_by(cluster_col).subquery()
-    sampled_cluster_col = eligible_clusters.c.cluster_key
-    sampled_clusters = (
-        select(sampled_cluster_col)
-        .order_by(custom_functions.Random(sa_table=eligible_clusters))
-        .limit(desired_n_clusters)
-    )
-
-    # Re-apply ``filters`` (not just cluster membership) so we return only the matching rows within each
-    # sampled cluster, consistent with the filtering used to choose the clusters above.
-    return select(*columns).filter(*filters, cluster_col.in_(sampled_clusters))
+    # Re-apply ``filters``: a sampled cluster can also contain rows that don't match them.
+    return select(*columns).filter(*filters, cluster_col.in_(cluster_ids))

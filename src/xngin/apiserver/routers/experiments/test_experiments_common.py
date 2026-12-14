@@ -989,7 +989,7 @@ def _create_clustered_preassigned_experiment(
 def test_analyze_experiment_freq_impl_with_cluster_key(
     xngin_session,
     testing_datasource,
-    use_deterministic_random,
+    use_deterministic_participants,
 ):
     """``analyze_experiment_freq_impl`` uses cluster-robust SEs when the experiment has a cluster key.
 
@@ -2031,7 +2031,9 @@ def test_create_experiment_impl_for_bandit_with_arm_weights(
         assert req_arm.beta == db_arm.beta
 
 
-def test_create_experiment_impl_no_metric_stratification(xngin_session, testing_datasource, use_deterministic_random):
+def test_create_experiment_impl_no_metric_stratification(
+    xngin_session, testing_datasource, use_deterministic_participants
+):
     """Test implementation of creating an experiment without stratifying on metrics."""
     participants = make_sample_data(n=100)
     request = make_create_preassigned_experiment_request(desired_n=len(participants))
@@ -2103,7 +2105,7 @@ def make_one_time_metric_request(*, desired_n: int, use_one_time_metric: bool) -
 def test_create_preassigned_experiment_impl_one_time_metric_assigns_only_null_rows(
     xngin_session, testing_datasource, use_one_time_metric, desired_n, expected_null_n, expected_nonnull_n
 ):
-    # Deliberately not using use_deterministic_random: it orders by id, and the lowest ids in the pool are the
+    # Deliberately not using use_deterministic_participants: it orders by id, and the lowest ids in the pool are the
     # null ones, so a broken null filter would still pick only null rows. With real random sampling, a broken
     # filter picks non-null rows from the mixed pool with near certainty.
     request = make_one_time_metric_request(desired_n=desired_n, use_one_time_metric=use_one_time_metric)
