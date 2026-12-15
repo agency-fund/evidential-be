@@ -480,7 +480,7 @@ def make_sample_data(n=100):
     return [
         MockRow(
             id=f"p{i}",
-            gender=rs.choice(["M", "F"]),
+            gender=str(rs.choice(["M", "F"])),
             is_onboarded=bool(rs.choice([True, False], p=[0.5, 0.5])),
         )
         for i in range(n)
