@@ -21,7 +21,7 @@ dependencies = [
     "psycopg2-binary>=2.9.11,<3; sys_platform == 'darwin'",
     "psycopg2>=2.9.11,<3; sys_platform == 'linux'",
     "psycopg[binary]>=3.3.2,<4",
-    "pydantic>=2.13.4,<2.14",
+    "pydantic>=2.14.4,<2.15",
     "pyjwt[crypto]>=2.15.0,<3",
     "pynacl>=1.6.2",
     "python-jsonpath>=2.0.1",
