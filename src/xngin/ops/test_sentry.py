@@ -89,3 +89,22 @@ def test_events_do_not_contain_decrypted_warehouse_credentials(init_kwargs):
     assert SECRET not in json.dumps(event, default=repr)
     frames = event["exception"]["values"][0]["stacktrace"]["frames"]
     assert all("vars" not in frame for frame in frames)
+
+
+def test_scrubber_removes_denylisted_keys_at_any_depth(init_kwargs):
+    with _sentry_client(init_kwargs) as (scope, events):
+        scope.set_extra(
+            "task",
+            {
+                "payload": {"headers": [{"webhook_token": SECRET}], "password": SECRET, "webhook_auth_token": SECRET},
+                "dwh": {"content_base64": SECRET},
+            },
+        )
+        scope.add_breadcrumb(category="httplib", data={"url": "http://203.0.113.1/hook", "http.query": SECRET})
+        scope.add_breadcrumb(category="httplib", data={"http.fragment": SECRET})
+        scope.capture_exception(RuntimeError("boom"))
+
+    (event,) = events
+    assert len(event["breadcrumbs"]["values"]) == 2
+    assert event["extra"]["task"]["payload"]["password"] != SECRET
+    assert SECRET not in json.dumps(event, default=repr)

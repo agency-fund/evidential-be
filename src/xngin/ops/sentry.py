@@ -28,6 +28,11 @@ def setup():
         "credentials_base64",  # sqlalchemy-bigquery
         "credentials_info",  # sqlalchemy-bigquery
         "database_url",  # common name of variable containing application database credentials
+        "content_base64",  # settings.GcpServiceAccountInfo
+        "webhook_auth_token",  # TurnJourneysChangedTask
+        # Set by the HTTP client integrations on breadcrumbs and spans.
+        "http.query",
+        "http.fragment",
     ]
     pii_denylist = [
         *scrubber.DEFAULT_PII_DENYLIST,
@@ -42,7 +47,7 @@ def setup():
         environment=os.environ.get("ENVIRONMENT", "local"),
         send_default_pii=False,
         include_local_variables=False,
-        event_scrubber=sentry_sdk.scrubber.EventScrubber(denylist=denylist, pii_denylist=pii_denylist),
+        event_scrubber=sentry_sdk.scrubber.EventScrubber(denylist=denylist, pii_denylist=pii_denylist, recursive=True),
         # "Continuous Profiling"
         traces_sample_rate=1.0,
         profile_session_sample_rate=1.0,
