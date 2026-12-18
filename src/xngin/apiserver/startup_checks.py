@@ -1,4 +1,4 @@
-"""Checks that the API server runs before serving, so that a misconfigured deployment fails to start."""
+"""Checks that the API server and the worker run before serving, so that a misconfigured deployment fails to start."""
 
 import os
 
@@ -19,8 +19,8 @@ def disable_google_default_credentials() -> None:
     if os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "") != "":
         raise MisconfiguredError(
             "GOOGLE_APPLICATION_CREDENTIALS environment variable is set. "
-            "This should not be set on a running xngin API server because it "
-            "could cause the server to authenticate with the service account "
+            "This should not be set on a running xngin API server or worker because it "
+            "could cause the process to authenticate with the service account "
             "credentials on behalf of end-user requests. "
             "Please unset GOOGLE_APPLICATION_CREDENTIALS and try again."
         )
