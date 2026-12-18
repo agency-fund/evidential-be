@@ -350,5 +350,5 @@ def get_oidc_discovery(
     discovery = getattr(request.app.state, "oidc_discovery", None)
     if isinstance(discovery, OidcDiscovery | _LazyOidcDiscovery):
         return discovery
-    # The lifespan skips creating the discovery client in airplane mode and when testing tokens are enabled.
+    # The lifespan skips creating the discovery client when testing tokens are enabled.
     raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=LOGIN_UNAVAILABLE_DETAIL)

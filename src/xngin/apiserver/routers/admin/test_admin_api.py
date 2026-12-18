@@ -381,10 +381,6 @@ def fixture_testing_bandit_experiment(
     )
 
 
-@pytest.mark.skipif(
-    flags.AIRPLANE_MODE,
-    reason="This test will fail in airplane mode because airplane mode treats all Admin API calls as authenticated.",
-)
 def test_list_orgs_unauthenticated(client):
     response = client.get("/v1/m/organizations")
     assert response.status_code == 403, response.content
@@ -424,10 +420,6 @@ def test_create_and_get_organization(aclient: AdminAPIClient):
         aclient.inspect_table_in_datasource(datasource_id=nodwh_summary.id, table_name="notable")
 
 
-@pytest.mark.skipif(
-    flags.AIRPLANE_MODE,
-    reason="This test will fail in airplane mode because airplane mode treats all Admin API calls as authenticated.",
-)
 def test_list_orgs_unprivileged(aclient_unpriv: AdminAPIClient):
     response = aclient_unpriv.list_organizations()
     assert response.data.items == []
