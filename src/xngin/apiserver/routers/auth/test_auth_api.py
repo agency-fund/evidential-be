@@ -929,7 +929,6 @@ async def test_lifespan_constructs_discovery_off_the_event_loop(monkeypatch: pyt
             self.closed = True
 
     settings = _settings()
-    monkeypatch.setattr(flags, "AIRPLANE_MODE", False)
     monkeypatch.setattr(auth_api.auth_dependencies, "TESTING_TOKENS_ENABLED", False)
     monkeypatch.setattr(auth_api, "get_oidc_settings", lambda: settings)
     monkeypatch.setattr(auth_api, "OidcDiscovery", RecordingDiscovery)
@@ -963,7 +962,6 @@ async def test_lifespan_retries_discovery_after_startup_failure(monkeypatch: pyt
         def close(self):
             closed.append(self)
 
-    monkeypatch.setattr(flags, "AIRPLANE_MODE", False)
     monkeypatch.setattr(auth_api.auth_dependencies, "TESTING_TOKENS_ENABLED", False)
     monkeypatch.setattr(auth_api, "get_oidc_settings", _settings)
     monkeypatch.setattr(auth_api, "OidcDiscovery", RecoveringDiscovery)

@@ -54,7 +54,7 @@ OIDC_PROVIDER_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 def validate_environment_variables():
     """Raises informative exceptions if environment variables critical for OIDC functioning are not set."""
-    if flags.AIRPLANE_MODE or auth_dependencies.TESTING_TOKENS_ENABLED:
+    if auth_dependencies.TESTING_TOKENS_ENABLED:
         return
 
     settings = get_oidc_settings()
@@ -66,7 +66,7 @@ def validate_environment_variables():
 async def lifespan(app: FastAPI):
     logger.info(f"Starting router: {__name__} (prefix={router.prefix})")
     validate_environment_variables()
-    if flags.AIRPLANE_MODE or auth_dependencies.TESTING_TOKENS_ENABLED:
+    if auth_dependencies.TESTING_TOKENS_ENABLED:
         yield
         return
 

@@ -246,13 +246,6 @@ tasks:
       - uv run coverage html
       - uv run coverage report
       - echo "Open the HTML report at file://{{.USER_WORKING_DIR}}/htmlcov/index.html"
-  test-coverage-airplane:
-    desc: "Run unit tests and generate a coverage report (in airplane mode)."
-    interactive: true
-    env:
-      AIRPLANE_MODE: "true"
-    cmds:
-      - task test-coverage
   test:
     desc: "Runs unit tests"
     summary: |
@@ -286,13 +279,6 @@ tasks:
       DATABASE_URL: "{{.DATABASE_URL_FOR_TEST}}"
     cmds:
       - uv run pytest -n auto {{.CLI_ARGS}}
-  test-airplane:
-    desc: "Run unit tests (in airplane mode)."
-    interactive: true
-    env:
-      AIRPLANE_MODE: "true"
-    cmds:
-      - task test
   test-integration:
     dotenv:
       - .env

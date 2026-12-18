@@ -14,7 +14,6 @@ from xngin.apiserver import (
     routes,
 )
 from xngin.apiserver.openapi import custom_openapi, humane_operation_id
-from xngin.apiserver.routers.auth import auth_dependencies
 from xngin.ops import sentry
 from xngin.xsecrets import secretservice
 
@@ -67,6 +66,5 @@ exceptionhandlers.setup(app)
 middleware.setup(app)
 secretservice.setup()
 routes.register(app)
-auth_dependencies.setup(app)
 
 app.openapi = lambda: custom_openapi(app)  # type: ignore[method-assign]

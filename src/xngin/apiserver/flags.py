@@ -23,7 +23,6 @@ def truthy_env(env_var: str):
 
 
 # Flags configuring OIDC. These are raw values; routers/auth/oidc_settings.py parses and validates them.
-AIRPLANE_MODE = truthy_env("AIRPLANE_MODE")
 ENV_XNGIN_OIDC_ISSUER = "XNGIN_OIDC_ISSUER"
 OIDC_ISSUER = os.environ.get(ENV_XNGIN_OIDC_ISSUER, "")
 ENV_XNGIN_OIDC_CLIENT_ID = "XNGIN_OIDC_CLIENT_ID"
