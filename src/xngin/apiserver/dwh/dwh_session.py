@@ -770,7 +770,16 @@ class DwhSession:
 
     def _create_engine(self) -> Engine:
         """Create a SQLAlchemy Engine for the customer database."""
-        url = self._dwh_config.to_sqlalchemy_url()
+        try:
+            url = self._dwh_config.to_sqlalchemy_url()
+        except ValueError as exc:
+            if not isinstance(self._dwh_config, BqDsn):
+                raise
+            raise DwhAuthenticationError(
+                "The service account key cannot be used.",
+                hint=HINT_CHECK_BQ_CREDENTIALS,
+                dwh_message=str(exc),
+            ) from exc
         if url.host is None:
             # This should never happen, but check just in case.
             raise DwhDatabaseDoesNotExistError(f"No host found in URL: {_safe_url(url)}")

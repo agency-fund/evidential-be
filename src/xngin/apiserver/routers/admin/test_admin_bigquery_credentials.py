@@ -1,11 +1,15 @@
 """Tests of the endpoints that BigQuery service account credentials may name."""
 
+import base64
 import json
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 
+from xngin.apiserver import settings
+from xngin.apiserver.routers.admin import admin_api_types as aapi
 from xngin.apiserver.routers.admin.admin_api_types import (
     BqDsn,
     CreateDatasourceRequest,
@@ -19,6 +23,7 @@ from xngin.apiserver.routers.common_api_types import (
     validate_gcp_service_account_endpoints,
     validate_gcp_service_account_info_json,
 )
+from xngin.apiserver.sqla import tables
 from xngin.apiserver.testing.admin_api_client import AdminAPIClient
 from xngin.apiserver.testing.assertions import expect_status_code
 
@@ -178,3 +183,65 @@ def test_service_account_json_must_be_an_object(content: str):
         validate_gcp_service_account_info_json(content)
     with pytest.raises(ValueError, match="must be an object"):
         validate_gcp_service_account_endpoints(content)
+
+
+def _store_bigquery_credentials(xngin_session: Session, datasource_id: str, content: str) -> None:
+    """Replaces a datasource's credentials directly in the database, bypassing the API's validation."""
+    datasource = xngin_session.get_one(tables.Datasource, datasource_id)
+    config = datasource.get_config()
+    assert isinstance(config.dwh, settings.BqDsn)
+    config.dwh = config.dwh.model_copy(
+        update={
+            "credentials": settings.GcpServiceAccountInfo(
+                content_base64=base64.standard_b64encode(content.encode()).decode()
+            )
+        }
+    )
+    datasource.set_config(config)
+    xngin_session.commit()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(_service_account_json(token_uri="http://10.0.0.5/internal/admin"), id="token_uri"),
+        pytest.param(_service_account_json(universe_domain="attacker.example"), id="universe_domain"),
+    ],
+)
+def test_stored_service_account_with_foreign_endpoints_is_not_used(
+    content: str, xngin_session: Session, aclient: AdminAPIClient
+):
+    org_id = aclient.create_organizations(body=CreateOrganizationRequest(name="stored foreign endpoints")).data.id
+    datasource_id = aclient.create_datasource(
+        body=CreateDatasourceRequest(
+            organization_id=org_id,
+            name="bq",
+            dsn=BqDsn(
+                project_id="project-one",
+                dataset_id="dataset_one",
+                credentials=GcpServiceAccount(content=_service_account_json()),
+            ),
+        )
+    ).data.id
+    _store_bigquery_credentials(xngin_session, datasource_id, content)
+
+    stored = xngin_session.get_one(tables.Datasource, datasource_id).get_config().dwh
+    assert isinstance(stored, settings.BqDsn)
+    with pytest.raises(ValueError, match="Service account JSON must have"):
+        stored.to_sqlalchemy_url()
+
+    with expect_status_code(424, code_eq="dwh_authentication", message_eq="The service account key cannot be used."):
+        aclient.inspect_datasource(datasource_id=datasource_id)
+
+    fetched = aclient.get_datasource(datasource_id=datasource_id).data.dsn
+    assert isinstance(fetched, aapi.BqDsn)
+    aclient.update_datasource(
+        datasource_id=datasource_id,
+        body=UpdateDatasourceRequest(
+            dsn=fetched.model_copy(update={"credentials": GcpServiceAccount(content=_service_account_json())})
+        ),
+    )
+    xngin_session.expire_all()
+    repaired = xngin_session.get_one(tables.Datasource, datasource_id).get_config().dwh
+    assert isinstance(repaired, settings.BqDsn)
+    assert repaired.to_sqlalchemy_url().host == "project-one"
