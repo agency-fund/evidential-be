@@ -477,7 +477,9 @@ class PostgresDsn(AdminApiBaseModel):
             description=(
                 "This value must be a RevealedStr when creating the datasource or when updating a "
                 "datasource's credentials. It may be a Hidden when updating a datasource. When hidden, "
-                "the existing credentials are retained."
+                "the existing credentials are retained. The existing credentials are only retained for the "
+                "connection that they were entered for: a RevealedStr is required when the update changes the "
+                "host, port, user or dbname of the datasource, or weakens its sslmode."
             ),
         ),
     ]
@@ -501,7 +503,9 @@ class RedshiftDsn(AdminApiBaseModel):
             description=(
                 "This value must be a RevealedStr when creating the datasource or when updating a "
                 "datasource's credentials. It may be a Hidden when updating a datasource. When hidden, "
-                "the existing credentials are retained."
+                "the existing credentials are retained. The existing credentials are only retained for the "
+                "connection that they were entered for: a RevealedStr is required when the update changes the "
+                "host, port, user or dbname of the datasource."
             ),
         ),
     ]
