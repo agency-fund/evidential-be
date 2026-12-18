@@ -227,6 +227,8 @@ tasks:
       RAILWAY_DEPLOYMENT_ID: "local-deployment"
       XNGIN_SESSION_TOKEN_KEYSET: "local"
       XNGIN_DEVIDP: "{{.XNGIN_DEVIDP}}"
+    deps:
+      - local-session-token-keyset
     cmd: uv run --no-dev granian xngin.apiserver.main:app
   test-coverage:
     desc: "Runs unit tests and generates a coverage report."

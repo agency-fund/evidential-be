@@ -90,6 +90,9 @@ class SessionTokenCryptor:
         )
         self._aad = session_token_aad()
 
+    def check_configured(self) -> None:
+        self._token_cryptor.check_configured()
+
     def encode(self, principal: Principal) -> str:
         payload = json.dumps(principal.model_dump(), separators=(",", ":")).encode()
         return self._token_cryptor.encrypt(payload, self._aad)

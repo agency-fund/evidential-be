@@ -53,10 +53,11 @@ OIDC_PROVIDER_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 
 def validate_environment_variables():
-    """Raises informative exceptions if environment variables critical for OIDC functioning are not set."""
+    """Raises informative exceptions if environment variables critical for login are not set."""
     if auth_dependencies.TESTING_TOKENS_ENABLED:
         return
 
+    SessionTokenCryptor().check_configured()
     settings = get_oidc_settings()
     if settings.client_secret is None:
         logger.info(f"{flags.ENV_XNGIN_OIDC_CLIENT_SECRET} is not set; the token exchange will use a public client.")
