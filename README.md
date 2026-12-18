@@ -45,7 +45,7 @@
 | src/xngin/apiserver/request\_encapsulation\_middleware.py                          |       69 |        3 |     96% |   113-115 |
 | src/xngin/apiserver/routers/admin/admin\_api.py                                    |      659 |       21 |     97% |272, 284, 295, 299, 513, 1268-1272, 1458, 1494, 1643, 1692-1698, 1713, 1720, 1748, 2031, 2074 |
 | src/xngin/apiserver/routers/admin/admin\_api\_converters.py                        |       65 |        7 |     89% |75-76, 86, 114-115, 125-126 |
-| src/xngin/apiserver/routers/admin/admin\_api\_types.py                             |      165 |        2 |     99% |    46, 48 |
+| src/xngin/apiserver/routers/admin/admin\_api\_types.py                             |      167 |        2 |     99% |    46, 48 |
 | src/xngin/apiserver/routers/admin/generic\_handlers.py                             |       21 |        1 |     95% |        47 |
 | src/xngin/apiserver/routers/admin/test\_admin\_api.py                              |     1938 |        3 |     99% |2946, 2959-2960 |
 | src/xngin/apiserver/routers/admin/test\_admin\_extra.py                            |      111 |        5 |     95% |99, 130-131, 159-160 |
@@ -73,7 +73,7 @@
 | src/xngin/apiserver/routers/experiments/test\_property\_filters.py                 |       58 |        1 |     98% |        25 |
 | src/xngin/apiserver/routers/healthchecks\_api.py                                   |       32 |        1 |     97% |        55 |
 | src/xngin/apiserver/routers/test\_assignment\_adapters.py                          |      235 |        1 |     99% |       103 |
-| src/xngin/apiserver/settings.py                                                    |      132 |       21 |     84% |65, 72, 123-124, 184, 189, 195-196, 248-251, 270, 292, 303, 305, 330, 339, 342, 356, 359 |
+| src/xngin/apiserver/settings.py                                                    |      133 |       21 |     84% |65, 72, 124-125, 185, 190, 196-197, 249-252, 271, 293, 304, 306, 331, 340, 343, 357, 360 |
 | src/xngin/apiserver/sql/queries.py                                                 |       33 |        4 |     88% | 21, 56-58 |
 | src/xngin/apiserver/sqla/tables.py                                                 |      378 |        3 |     99% |69, 495, 499 |
 | src/xngin/apiserver/storage/bootstrap.py                                           |      100 |        5 |     95% |346, 349, 451-453 |
@@ -107,7 +107,7 @@
 | src/xngin/db\_extensions/custom\_functions.py                                      |       29 |        2 |     93% |    35, 55 |
 | src/xngin/events/common.py                                                         |       12 |        1 |     92% |        20 |
 | src/xngin/events/experiment\_created.py                                            |       13 |        1 |     92% |        24 |
-| src/xngin/ops/sentry.py                                                            |       17 |       10 |     41% |     18-54 |
+| src/xngin/ops/sentry.py                                                            |       20 |        1 |     95% |        79 |
 | src/xngin/stats/assignment.py                                                      |      100 |        1 |     99% |       314 |
 | src/xngin/stats/balance.py                                                         |       78 |        2 |     97% |  110, 212 |
 | src/xngin/stats/bandit\_analysis.py                                                |       73 |        4 |     95% |134, 136, 199-200 |
@@ -123,9 +123,9 @@
 | src/xngin/xsecrets/secretservice.py                                                |       64 |        7 |     89% |37, 45-46, 51-52, 104, 126 |
 | src/xngin/xsecrets/test\_gcp\_kms\_provider.py                                     |      103 |       26 |     75% |40-42, 170-175, 182-189, 195-199, 206, 213-224 |
 | src/xngin/xsecrets/test\_nacl\_provider.py                                         |       48 |        1 |     98% |        25 |
-| **TOTAL**                                                                          | **25523** | **1282** | **95%** |           |
+| **TOTAL**                                                                          | **25659** | **1273** | **95%** |           |
 
-134 files skipped due to complete coverage.
+136 files skipped due to complete coverage.
 
 
 ## Setup coverage badge
