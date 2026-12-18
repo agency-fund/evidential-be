@@ -106,15 +106,15 @@ from xngin.apiserver.testing.testing_dwh_def import TESTING_DWH_TABLE_NAME
 from xngin.apiserver.testing.wide_dwh_def import WIDE_DWH_TABLE_NAME
 
 SAMPLE_GCLOUD_SERVICE_ACCOUNT = {
-    "auth_provider_x509_cert_url": "",
-    "auth_uri": "",
+    "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
     "client_email": "",
     "client_id": "",
-    "client_x509_cert_url": "",
+    "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/sa",
     "private_key": "",
     "private_key_id": "",
     "project_id": "",
-    "token_uri": "",
+    "token_uri": "https://oauth2.googleapis.com/token",
     "type": "service_account",
     "universe_domain": "googleapis.com",
 }
