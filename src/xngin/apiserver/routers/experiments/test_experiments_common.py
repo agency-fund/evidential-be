@@ -10,10 +10,11 @@ from typing import cast
 
 import numpy as np
 import pytest
+import sqlalchemy.exc
 from deepdiff import DeepDiff
 from pydantic import HttpUrl, TypeAdapter
-from sqlalchemy import Boolean, Column, MetaData, String, Table, event, insert, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import Boolean, Column, MetaData, String, Table, delete, event, insert, select, text, update
+from sqlalchemy.orm import Session, selectinload
 
 from xngin.apiserver import database
 from xngin.apiserver.dwh.dwh_session import DwhSession
@@ -3412,6 +3413,63 @@ def test_rolled_back_update_leaves_outcomes_for_the_next_update(xngin_session, t
     assert arm.alpha_init is not None
     assert arm.beta_init is not None
     assert (arm.alpha, arm.beta) == (arm.alpha_init + 1, arm.beta_init + 1)
+
+
+def test_arm_update_locks_do_not_block_assignments(xngin_session, testing_datasource):
+    """While an arm update holds its arm locks, new assignments commit; other updates and arm deletes still wait."""
+    experiment = insert_experiment_and_arms(
+        xngin_session,
+        testing_datasource.ds,
+        experiment_type=ExperimentsType.MAB_ONLINE,
+        prior_type=PriorTypes.BETA,
+        reward_type=LikelihoodTypes.BERNOULLI,
+    )
+    arm, untouched_arm = experiment.arms[0], experiment.arms[1]
+    _record_outcomes_on_arm(xngin_session, experiment, arm, [("p1", 1.0)])
+    xngin_session.commit()
+
+    # The update has locked the arms, and holds those locks until its transaction ends.
+    assert update_bandit_arms_impl(xngin_session, experiment) == 1
+
+    with database.get_session() as other:
+        other_experiment = other.scalars(
+            select(tables.Experiment)
+            .where(tables.Experiment.id == experiment.id)
+            .options(selectinload(tables.Experiment.arms))
+        ).one()
+
+        def fail_instead_of_waiting_for_locks():
+            # SET LOCAL lasts until the transaction ends, so the pooled connection is returned without it.
+            other.execute(text("SET LOCAL lock_timeout = '300ms'"))
+
+        # Deleting an arm waits too. This arm has no draws and the update does not write to it, so the delete can
+        # only be waiting on the update's arm lock.
+        fail_instead_of_waiting_for_locks()
+        with pytest.raises(sqlalchemy.exc.OperationalError, match="lock timeout") as blocked:
+            other.execute(delete(tables.Arm).where(tables.Arm.id == untouched_arm.id))
+        assert str(blocked.value.statement).startswith("DELETE FROM arms")
+        other.rollback()
+
+        # Inserting the draw and its arm_stats row takes FOR KEY SHARE on the arm for their foreign keys.
+        # create_assignment_for_participant commits.
+        fail_instead_of_waiting_for_locks()
+        assignment = create_assignment_for_participant(other, other_experiment, "p2", None, random_state=66)
+        assert assignment is not None
+
+        # A second update of the same experiment queues behind the first, on the arm locks.
+        fail_instead_of_waiting_for_locks()
+        with pytest.raises(sqlalchemy.exc.OperationalError, match="lock timeout") as blocked:
+            update_bandit_arms_impl(other, other_experiment)
+        assert "FOR NO KEY UPDATE" in str(blocked.value.statement)
+        other.rollback()
+
+    xngin_session.commit()
+    assert arm.alpha_init is not None
+    assert arm.alpha == arm.alpha_init + 1
+    participants = xngin_session.scalars(
+        select(tables.Draw.participant_id).where(tables.Draw.experiment_id == experiment.id)
+    ).all()
+    assert set(participants) == {"p1", "p2"}
 
 
 def test_analyze_experiment_freq_impl_with_no_outcomes_for_any_arms(xngin_session, testing_datasource):
