@@ -1302,11 +1302,6 @@ def update_bandit_arms_impl(
     experiment_type = ExperimentsType(experiment.experiment_type)
     # Lock the arms in a fixed order so concurrent recomputes of the same experiment (worker and any manual trigger)
     # queue behind each other instead of deadlocking or interleaving their writes.
-    #
-    # key_share=True renders FOR NO KEY UPDATE. A plain FOR UPDATE would also block the FOR KEY SHARE lock that the
-    # draws.arm_id foreign key takes on the arm for every new assignment (as does arm_stats.arm_id on an arm's first
-    # assignment), so assignments would wait for as long as this update runs. FOR NO KEY UPDATE still conflicts with
-    # itself and with deleting the arm.
     arms = xngin_session.scalars(
         select(tables.Arm)
         .where(tables.Arm.experiment_id == experiment.id)
