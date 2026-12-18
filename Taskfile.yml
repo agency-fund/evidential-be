@@ -22,6 +22,9 @@ vars:
 
 env:
 
+  # Enables development-only defaults; see is_dev_environment in src/xngin/apiserver/flags.py.
+  ENVIRONMENT: "dev"
+
   GRANIAN_INTERFACE: "asgi"
   GRANIAN_PORT: "8000"
   GRANIAN_LOG_CONFIG: "src/xngin/apiserver/granian_log_config.json"

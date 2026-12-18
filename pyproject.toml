@@ -96,6 +96,7 @@ filterwarnings = [
 ]
 env = [
     "SENTRY_DSN=", # Disable Sentry in unit tests.
+    "D:ENVIRONMENT=dev",
     # Unless overridden, keep OpenBLAS (used by numpy and scipy) and the Arrow thread pool (used by pandas) from starting
     # a thread per CPU in every pytest-xdist worker, which triples the CPU cost of importing them and oversubscribes the
     # CPUs. This is too late for the main pytest process, as pytest-randomly has already imported numpy, but the
