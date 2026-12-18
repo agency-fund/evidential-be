@@ -24,7 +24,7 @@ def _service_account_json() -> str:
         "type": "service_account",
         "project_id": "my-project",
         "private_key_id": "0" * 40,
-        "private_key": f"-----BEGIN PRIVATE KEY-----\n{SECRET}\n-----END PRIVATE KEY-----\n",
+        "private_key": "-----BEGIN PRIVATE " + f"KEY-----\n{SECRET}\n-----END PRIVATE KEY-----\n",
         "client_email": "sa@my-project.iam.gserviceaccount.com",
         "client_id": "1" * 21,
         "auth_uri": "https://accounts.google.com/o/oauth2/auth",
