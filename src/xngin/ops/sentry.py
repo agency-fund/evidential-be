@@ -10,6 +10,21 @@ from loguru import logger
 from xngin.apiserver import constants, flags
 
 
+def _format_without_traceback(_record) -> str:
+    """Formats a log record for Sentry as its message alone.
+
+    Loguru accepts a sink's format as a template string or as a function that returns the template to use for a
+    record. To a template string it appends "\n{exception}", which renders the traceback with the values of local
+    variables. It appends nothing to a function's result:
+
+        format="{message}"                 -> "Refresh failed\nTraceback ... token = 's3cret' ..."
+        format=_format_without_traceback   -> "Refresh failed"
+
+    Sentry still receives the exception as structured data.
+    """
+    return "{message}"
+
+
 def setup():
     """Configures Sentry if SENTRY_DSN is present."""
     sentry_dsn = os.environ.get("SENTRY_DSN")
@@ -19,6 +34,7 @@ def setup():
 
     import sentry_sdk  # noqa: PLC0415
     from sentry_sdk import scrubber  # noqa: PLC0415
+    from sentry_sdk.integrations.loguru import LoguruIntegration  # noqa: PLC0415
 
     denylist = [
         *scrubber.DEFAULT_DENYLIST,
@@ -53,6 +69,9 @@ def setup():
         profile_session_sample_rate=1.0,
         profile_lifecycle="trace",
         server_name=flags.RAILWAY_REPLICA_ID or None,
+        integrations=[
+            LoguruIntegration(breadcrumb_format=_format_without_traceback, event_format=_format_without_traceback)
+        ],
     )
     global_scope = sentry_sdk.get_global_scope()
     global_scope.set_tag("worker_pid", os.getpid())
