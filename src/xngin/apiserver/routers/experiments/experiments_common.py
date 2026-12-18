@@ -1306,7 +1306,7 @@ def update_bandit_arms_impl(
         select(tables.Arm)
         .where(tables.Arm.experiment_id == experiment.id)
         .order_by(tables.Arm.id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     ).all()
 
