@@ -71,8 +71,16 @@ DATABASE_URL = os.environ.get("DATABASE_URL")
 XNGIN_PUBLIC_PROTOCOL = os.environ.get("XNGIN_PUBLIC_PROTOCOL", "https")
 
 # XNGIN_PUBLIC_HOSTNAME defines the base hostname (and optional port) we use when constructing URLs to send to
-# external systems (such as via outbound webhooks or in generated API examples).
-XNGIN_PUBLIC_HOSTNAME = os.environ.get("XNGIN_PUBLIC_HOSTNAME", "example.com")
+# external systems (such as via outbound webhooks or in generated API examples). Required outside dev
+# environments; see startup_checks.py.
+ENV_XNGIN_PUBLIC_HOSTNAME = "XNGIN_PUBLIC_HOSTNAME"
+
+
+def default_public_hostname() -> str:
+    return "example.com" if is_dev_environment() else ""
+
+
+XNGIN_PUBLIC_HOSTNAME = os.environ.get(ENV_XNGIN_PUBLIC_HOSTNAME, default_public_hostname())
 
 # XNGIN_PRODUCT_HOMEPAGE defines the homepage of the product.
 XNGIN_PRODUCT_HOMEPAGE = os.environ.get("XNGIN_PRODUCT_HOMEPAGE", "https://example.com")

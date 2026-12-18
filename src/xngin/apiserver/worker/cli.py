@@ -134,6 +134,7 @@ def run(
     sentry.setup()
     secretservice.setup()
     startup_checks.disable_google_default_credentials()
+    startup_checks.require_public_hostname()
 
     jobs = (
         # Snapshots retain their original behavior of running periodically, retrying failures hourly, and recording

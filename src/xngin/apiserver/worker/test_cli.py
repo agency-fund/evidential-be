@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from xngin.apiserver import flags
 from xngin.apiserver.startup_checks import MisconfiguredError
 from xngin.apiserver.worker import cli
 from xngin.apiserver.worker.tq import task_queue_thread
@@ -86,3 +87,14 @@ def test_worker_points_google_metadata_lookups_at_localhost(exits: list[int], mo
     assert exits == [0]
     assert os.environ["GCE_METADATA_HOST"] == "127.0.0.1"
     assert os.environ["GCE_METADATA_IP"] == "127.0.0.1"
+
+
+@pytest.mark.usefixtures("exits")
+def test_worker_refuses_to_start_outside_dev_without_a_public_hostname(monkeypatch: pytest.MonkeyPatch):
+    started: list[bool] = []
+    monkeypatch.setattr(cli, "run_worker", lambda *args: started.append(True))
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setattr(flags, "XNGIN_PUBLIC_HOSTNAME", "")
+    with pytest.raises(MisconfiguredError, match="XNGIN_PUBLIC_HOSTNAME"):
+        cli.run()
+    assert not started

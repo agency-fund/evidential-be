@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from xngin.apiserver import startup_checks
+from xngin.apiserver import flags, startup_checks
 from xngin.apiserver.startup_checks import MisconfiguredError
 
 
@@ -26,3 +26,26 @@ def test_google_application_credentials_are_refused(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/path/to/service_account.json")
     with pytest.raises(MisconfiguredError, match="GOOGLE_APPLICATION_CREDENTIALS"):
         startup_checks.disable_google_default_credentials()
+
+
+@pytest.mark.parametrize(
+    ("environment", "hostname", "allowed"),
+    [
+        ("dev", "", True),
+        ("dev", "localhost:8000", True),
+        ("production", "api.example.org", True),
+        ("production", "", False),
+        (None, "", False),
+    ],
+)
+def test_public_hostname_is_required_outside_dev(monkeypatch: pytest.MonkeyPatch, environment, hostname, allowed):
+    if environment is None:
+        monkeypatch.delenv("ENVIRONMENT")
+    else:
+        monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setattr(flags, "XNGIN_PUBLIC_HOSTNAME", hostname)
+    if allowed:
+        startup_checks.require_public_hostname()
+    else:
+        with pytest.raises(MisconfiguredError, match="XNGIN_PUBLIC_HOSTNAME"):
+            startup_checks.require_public_hostname()

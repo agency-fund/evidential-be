@@ -27,6 +27,7 @@ async def lifespan(_app: FastAPI):
     logger.info(f"Starting server: {__name__}")
 
     startup_checks.disable_google_default_credentials()
+    startup_checks.require_public_hostname()
     if not flags.is_dev_environment() and not flags.CORS_ALLOWED_ORIGINS:
         raise MisconfiguredError(
             "CORS_ALLOWED_ORIGINS environment variable is not set. "

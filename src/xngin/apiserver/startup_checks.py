@@ -2,6 +2,8 @@
 
 import os
 
+from xngin.apiserver import flags
+
 
 class MisconfiguredError(Exception):
     pass
@@ -23,4 +25,17 @@ def disable_google_default_credentials() -> None:
             "could cause the process to authenticate with the service account "
             "credentials on behalf of end-user requests. "
             "Please unset GOOGLE_APPLICATION_CREDENTIALS and try again."
+        )
+
+
+def require_public_hostname() -> None:
+    """Outside dev environments, refuse to start unless XNGIN_PUBLIC_HOSTNAME is set.
+
+    The hostname is used to build URLs that we send credentials to, such as the Turn webhook refresh request.
+    """
+    if not flags.is_dev_environment() and not flags.XNGIN_PUBLIC_HOSTNAME:
+        raise MisconfiguredError(
+            f"{flags.ENV_XNGIN_PUBLIC_HOSTNAME} environment variable is not set. "
+            "In non-development environments this must be set to the public hostname (and optional port) of this "
+            "deployment (e.g. api.example.com)."
         )
