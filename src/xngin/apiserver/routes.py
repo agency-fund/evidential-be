@@ -49,7 +49,7 @@ def register(app: FastAPI):
         if not flags.is_dev_environment():
             raise devidp.DevIdpNotAllowedError(
                 f"{flags.ENV_XNGIN_DEVIDP} is set, but the development-only identity provider may only run when "
-                "ENVIRONMENT is unset or dev."
+                "ENVIRONMENT=dev."
             )
         app.include_router(devidp.router, include_in_schema=False)
 

@@ -5,7 +5,7 @@ import os
 
 
 def is_dev_environment():
-    return os.environ.get("ENVIRONMENT", "") in {"dev", ""}
+    return os.environ.get("ENVIRONMENT", "") == "dev"
 
 
 def is_railway() -> bool:
@@ -94,7 +94,7 @@ LOG_SQL_DWH = truthy_env("LOG_SQL_DWH")
 FORWARDED_ALLOW_IPS = os.environ.get("FORWARDED_ALLOW_IPS", "")
 
 # CORS_ALLOWED_ORIGINS: comma-separated list of frontends permitted by the CORS policy.
-# In dev mode (ENVIRONMENT unset or "dev"), defaults to ["*"] for convenience.
+# In dev mode (ENVIRONMENT=dev), defaults to ["*"] for convenience.
 # In all other environments this must be set explicitly; the server will refuse to start without it.
 # Example: CORS_ALLOWED_ORIGINS=https://app.example.com,https://staging.example.com
 _cors_env = os.environ.get("CORS_ALLOWED_ORIGINS", "")
