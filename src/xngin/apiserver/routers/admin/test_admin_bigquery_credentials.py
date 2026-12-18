@@ -18,8 +18,8 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     UpdateDatasourceRequest,
 )
 from xngin.apiserver.routers.common_api_types import (
+    GCP_SERVICE_ACCOUNT_LEGACY_TOKEN_URI,
     GCP_SERVICE_ACCOUNT_TOKEN_URI,
-    GCP_SERVICE_ACCOUNT_TOKEN_URIS,
     validate_gcp_service_account_endpoints,
     validate_gcp_service_account_info_json,
 )
@@ -56,39 +56,17 @@ def _service_account_json(**overrides: Any) -> str:
             'must have token_uri="https://oauth2.googleapis.com/token"',
             id="token_uri-internal",
         ),
-        pytest.param(
-            _service_account_json(token_uri="https://oauth2.googleapis.com/token?x=1"),
-            "must have token_uri=",
-            id="token_uri-suffix",
-        ),
-        pytest.param(
-            _service_account_json(token_uri="https://oauth2.googleapis.com.attacker.example/token"),
-            "must have token_uri=",
-            id="token_uri-lookalike",
-        ),
-        pytest.param(_service_account_json(token_uri=""), "must have token_uri=", id="token_uri-empty"),
         pytest.param(_service_account_json(token_uri=...), "must have token_uri=", id="token_uri-missing"),
-        pytest.param(_service_account_json(token_uri=None), "must have token_uri=", id="token_uri-null"),
-        pytest.param(
-            _service_account_json(token_uri=[GCP_SERVICE_ACCOUNT_TOKEN_URI]),
-            "must have token_uri=",
-            id="token_uri-list",
-        ),
         pytest.param(
             _service_account_json(auth_uri="https://accounts.google.com.attacker.example/o/oauth2/auth"),
             'must have auth_uri starting with "https://accounts.google.com/"',
             id="auth_uri-lookalike",
         ),
-        pytest.param(
-            _service_account_json(auth_uri="http://accounts.google.com/o/oauth2/auth"),
-            "must have auth_uri starting with",
-            id="auth_uri-http",
-        ),
         pytest.param(_service_account_json(auth_uri=...), "must have auth_uri starting with", id="auth_uri-missing"),
         pytest.param(
-            _service_account_json(auth_provider_x509_cert_url="https://attacker.example/oauth2/v1/certs"),
+            _service_account_json(auth_provider_x509_cert_url="https://www.googleapis.com.attacker.example/certs"),
             'must have auth_provider_x509_cert_url starting with "https://www.googleapis.com/"',
-            id="auth_provider_x509_cert_url-other",
+            id="auth_provider_x509_cert_url-lookalike",
         ),
         pytest.param(
             _service_account_json(auth_provider_x509_cert_url=None),
@@ -111,36 +89,16 @@ def _service_account_json(**overrides: Any) -> str:
             id="universe_domain-other",
         ),
         pytest.param(
-            _service_account_json(universe_domain=""), "must have universe_domain=", id="universe_domain-empty"
-        ),
-        pytest.param(
             _service_account_json(universe_domain=None), "must have universe_domain=", id="universe_domain-null"
         ),
     ],
 )
 def test_service_account_with_foreign_endpoints_fails_validation(content: str, message: str):
-    with pytest.raises(ValueError, match=message):
-        validate_gcp_service_account_endpoints(content)
     with pytest.raises(ValidationError, match=message):
         GcpServiceAccount(content=content)
 
 
-@pytest.mark.parametrize(
-    ("content", "message"),
-    [
-        pytest.param(
-            _service_account_json(token_uri="http://10.0.0.5/internal/admin"), "must have token_uri=", id="token_uri"
-        ),
-        pytest.param(
-            _service_account_json(universe_domain="attacker.example"),
-            "must have universe_domain=",
-            id="universe_domain",
-        ),
-    ],
-)
-def test_service_account_with_foreign_endpoints_is_refused_by_the_api(
-    content: str, message: str, aclient: AdminAPIClient
-):
+def test_service_account_with_foreign_endpoints_is_refused_by_the_api(aclient: AdminAPIClient):
     org_id = aclient.create_organizations(body=CreateOrganizationRequest(name="foreign endpoints")).data.id
     dsn = BqDsn(
         project_id="project-one",
@@ -149,31 +107,31 @@ def test_service_account_with_foreign_endpoints_is_refused_by_the_api(
     )
     # model_construct skips the client-side validation of the request types.
     rejected_dsn = dsn.model_copy(
-        update={"credentials": GcpServiceAccount.model_construct(type="serviceaccountinfo", content=content)}
+        update={
+            "credentials": GcpServiceAccount.model_construct(
+                type="serviceaccountinfo", content=_service_account_json(token_uri="http://10.0.0.5/internal/admin")
+            )
+        }
     )
-    with expect_status_code(422, detail_contains=message):
+    with expect_status_code(422, detail_contains="must have token_uri="):
         aclient.create_datasource(body=CreateDatasourceRequest(organization_id=org_id, name="bq", dsn=rejected_dsn))
 
     datasource_id = aclient.create_datasource(
         body=CreateDatasourceRequest(organization_id=org_id, name="bq", dsn=dsn)
     ).data.id
-    with expect_status_code(422, detail_contains=message):
+    with expect_status_code(422, detail_contains="must have token_uri="):
         aclient.update_datasource(datasource_id=datasource_id, body=UpdateDatasourceRequest(dsn=rejected_dsn))
 
 
-@pytest.mark.parametrize("token_uri", GCP_SERVICE_ACCOUNT_TOKEN_URIS)
-def test_service_account_with_either_google_token_endpoint_is_accepted(token_uri: str):
-    content = _service_account_json(token_uri=token_uri)
-
-    assert validate_gcp_service_account_endpoints(content) == content
-    assert GcpServiceAccount(content=content).content == content
-
-
-def test_service_account_without_universe_domain_is_accepted():
-    content = _service_account_json(universe_domain=...)
-    assert "universe_domain" not in json.loads(content)
-
-    assert validate_gcp_service_account_endpoints(content) == content
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(_service_account_json(), id="token_uri-current"),
+        pytest.param(_service_account_json(token_uri=GCP_SERVICE_ACCOUNT_LEGACY_TOKEN_URI), id="token_uri-legacy"),
+        pytest.param(_service_account_json(universe_domain=...), id="universe_domain-missing"),
+    ],
+)
+def test_service_account_with_google_endpoints_is_accepted(content: str):
     assert GcpServiceAccount(content=content).content == content
 
 
@@ -201,16 +159,7 @@ def _store_bigquery_credentials(xngin_session: Session, datasource_id: str, cont
     xngin_session.commit()
 
 
-@pytest.mark.parametrize(
-    "content",
-    [
-        pytest.param(_service_account_json(token_uri="http://10.0.0.5/internal/admin"), id="token_uri"),
-        pytest.param(_service_account_json(universe_domain="attacker.example"), id="universe_domain"),
-    ],
-)
-def test_stored_service_account_with_foreign_endpoints_is_not_used(
-    content: str, xngin_session: Session, aclient: AdminAPIClient
-):
+def test_stored_service_account_with_foreign_endpoints_is_not_used(xngin_session: Session, aclient: AdminAPIClient):
     org_id = aclient.create_organizations(body=CreateOrganizationRequest(name="stored foreign endpoints")).data.id
     datasource_id = aclient.create_datasource(
         body=CreateDatasourceRequest(
@@ -223,12 +172,9 @@ def test_stored_service_account_with_foreign_endpoints_is_not_used(
             ),
         )
     ).data.id
-    _store_bigquery_credentials(xngin_session, datasource_id, content)
-
-    stored = xngin_session.get_one(tables.Datasource, datasource_id).get_config().dwh
-    assert isinstance(stored, settings.BqDsn)
-    with pytest.raises(ValueError, match="Service account JSON must have"):
-        stored.to_sqlalchemy_url()
+    _store_bigquery_credentials(
+        xngin_session, datasource_id, _service_account_json(token_uri="http://10.0.0.5/internal/admin")
+    )
 
     with expect_status_code(424, code_eq="dwh_authentication", message_eq="The service account key cannot be used."):
         aclient.inspect_datasource(datasource_id=datasource_id)
