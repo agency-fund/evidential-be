@@ -93,6 +93,7 @@ class GcpServiceAccountInfo(ConfigBaseModel):
             description="The base64-encoded service account info in the canonical JSON form.",
             min_length=4,
             max_length=8000,
+            repr=False,
         ),
     ]
 
@@ -213,7 +214,7 @@ class Dsn(ConfigBaseModel, BaseDsn, EncryptedDsn):
     port: Annotated[int, Field(ge=1024, le=65535)] = 5432
     user: str
     # Note: this field may be stored in an encrypted form.
-    password: str
+    password: str = Field(repr=False)
     dbname: str
     sslmode: Literal["disable", "require", "verify-ca", "verify-full"]
     # Specify the order in which schemas are searched if your dwh supports it.

@@ -452,14 +452,14 @@ class RevealedStr(AdminApiBaseModel):
     """RevealedStr contains a credential."""
 
     type: Literal["revealed"] = "revealed"
-    value: str
+    value: str = Field(repr=False)
 
 
 class GcpServiceAccount(AdminApiBaseModel):
     """Describes a Google Cloud Platform service account."""
 
     type: Literal["serviceaccountinfo"] = "serviceaccountinfo"
-    content: GcpServiceAccountBlob
+    content: GcpServiceAccountBlob = Field(repr=False)
 
 
 class PostgresDsn(AdminApiBaseModel):
