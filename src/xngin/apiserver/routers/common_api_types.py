@@ -2069,21 +2069,22 @@ def validate_gcp_service_account_info_json(serviceaccount_json):
     """Raises a ValueError if decoded does not resemble a JSON string containing GCP Service Account info."""
     try:
         creds = json.loads(serviceaccount_json)
-        required_fields = {
-            "type",
-            "project_id",
-            "private_key_id",
-            "private_key",
-            "client_email",
-        }
-        if not all(field in creds for field in required_fields):
-            raise ValueError("Missing required fields in service account JSON")
-        if creds["type"] != "service_account":
-            raise ValueError('Service account JSON must have type="service_account"')
     except json.JSONDecodeError as e:
         raise ValueError("Invalid JSON in service account credentials") from e
-    else:
-        return serviceaccount_json
+    if not isinstance(creds, dict):
+        raise ValueError("Service account JSON must be an object")  # noqa: TRY004
+    required_fields = {
+        "type",
+        "project_id",
+        "private_key_id",
+        "private_key",
+        "client_email",
+    }
+    if not all(field in creds for field in required_fields):
+        raise ValueError("Missing required fields in service account JSON")
+    if creds["type"] != "service_account":
+        raise ValueError('Service account JSON must have type="service_account"')
+    return serviceaccount_json
 
 
 type GcpServiceAccountBlob = Annotated[
