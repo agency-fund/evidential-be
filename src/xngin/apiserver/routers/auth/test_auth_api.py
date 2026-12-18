@@ -39,6 +39,7 @@ from xngin.apiserver.routers.auth.discovery import (
 )
 from xngin.apiserver.routers.auth.oidc_settings import OidcSettings, get_oidc_settings
 from xngin.apiserver.routers.auth.principal import Principal
+from xngin.apiserver.routers.auth.token_cryptor import TokenCryptorMisconfiguredError
 from xngin.apiserver.routers.common_enums import SignupMode
 from xngin.apiserver.sqla import tables
 from xngin.apiserver.testing.admin_api_client import AdminAPIClient
@@ -929,8 +930,8 @@ async def test_lifespan_constructs_discovery_off_the_event_loop(monkeypatch: pyt
             self.closed = True
 
     settings = _settings()
-    monkeypatch.setattr(flags, "AIRPLANE_MODE", False)
     monkeypatch.setattr(auth_api.auth_dependencies, "TESTING_TOKENS_ENABLED", False)
+    monkeypatch.setenv(flags.ENV_SESSION_TOKEN_KEYSET, Keyset.generate().to_base64())
     monkeypatch.setattr(auth_api, "get_oidc_settings", lambda: settings)
     monkeypatch.setattr(auth_api, "OidcDiscovery", RecordingDiscovery)
     lifespan_app = FastAPI()
@@ -963,8 +964,8 @@ async def test_lifespan_retries_discovery_after_startup_failure(monkeypatch: pyt
         def close(self):
             closed.append(self)
 
-    monkeypatch.setattr(flags, "AIRPLANE_MODE", False)
     monkeypatch.setattr(auth_api.auth_dependencies, "TESTING_TOKENS_ENABLED", False)
+    monkeypatch.setenv(flags.ENV_SESSION_TOKEN_KEYSET, Keyset.generate().to_base64())
     monkeypatch.setattr(auth_api, "get_oidc_settings", _settings)
     monkeypatch.setattr(auth_api, "OidcDiscovery", RecoveringDiscovery)
     monkeypatch.setattr(auth_api.logger, "warning", warnings.append)
@@ -984,3 +985,26 @@ async def test_lifespan_retries_discovery_after_startup_failure(monkeypatch: pyt
     assert any("discovery unavailable during startup" in warning for warning in warnings)
     assert len(closed) == 1
     assert not hasattr(lifespan_app.state, "oidc_discovery")
+
+
+@pytest.mark.parametrize("keyset", [None, "", "not-a-keyset", "local"])
+def test_startup_fails_without_a_usable_session_token_keyset(monkeypatch: pytest.MonkeyPatch, tmp_path, keyset):
+    monkeypatch.setattr(auth_api.auth_dependencies, "TESTING_TOKENS_ENABLED", False)
+    monkeypatch.setattr(auth_api, "get_oidc_settings", _settings)
+    # "local" names a keyset file in the working directory, which does not exist here.
+    monkeypatch.chdir(tmp_path)
+    if keyset is None:
+        monkeypatch.delenv(flags.ENV_SESSION_TOKEN_KEYSET, raising=False)
+    else:
+        monkeypatch.setenv(flags.ENV_SESSION_TOKEN_KEYSET, keyset)
+
+    with pytest.raises(TokenCryptorMisconfiguredError):
+        auth_api.validate_environment_variables()
+
+
+def test_startup_accepts_a_valid_session_token_keyset(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(auth_api.auth_dependencies, "TESTING_TOKENS_ENABLED", False)
+    monkeypatch.setattr(auth_api, "get_oidc_settings", _settings)
+    monkeypatch.setenv(flags.ENV_SESSION_TOKEN_KEYSET, Keyset.generate().to_base64())
+
+    auth_api.validate_environment_variables()

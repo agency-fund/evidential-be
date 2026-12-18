@@ -1,10 +1,13 @@
 import contextlib
 import inspect
 import json
+import os
 from pathlib import Path
 
 import pytest
 
+from xngin.apiserver import flags
+from xngin.apiserver.startup_checks import MisconfiguredError
 from xngin.apiserver.worker import cli
 from xngin.apiserver.worker.tq import task_queue_thread
 from xngin.apiserver.worker.tq.task_queue import TaskQueue
@@ -19,6 +22,10 @@ def exits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     Returns the exit codes passed to os._exit.
     """
     exits: list[int] = []
+    for name in ("GCE_METADATA_HOST", "GCE_METADATA_IP", "GOOGLE_APPLICATION_CREDENTIALS"):
+        # setenv first: delenv alone records nothing to undo for a variable that was not set.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     for setup in (cli.customlogging, cli.sentry, cli.secretservice):
         monkeypatch.setattr(setup, "setup", lambda: None)
     monkeypatch.setattr(cli.database, "setup", lambda **kwargs: contextlib.nullcontext())
@@ -62,3 +69,32 @@ def test_task_queue_failure_stops_the_worker(exits: list[int], monkeypatch: pyte
     assert stopped == [True]
     assert exits == [0]
     assert [str(exc) for exc in captured] == ["boom"]
+
+
+@pytest.mark.usefixtures("exits")
+def test_worker_refuses_google_application_credentials(monkeypatch: pytest.MonkeyPatch):
+    started: list[bool] = []
+    monkeypatch.setattr(cli, "run_worker", lambda *args: started.append(True))
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/path/to/service_account.json")
+    with pytest.raises(MisconfiguredError, match="GOOGLE_APPLICATION_CREDENTIALS"):
+        cli.run()
+    assert not started
+
+
+def test_worker_points_google_metadata_lookups_at_localhost(exits: list[int], monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cli, "run_worker", lambda *args: None)
+    cli.run()
+    assert exits == [0]
+    assert os.environ["GCE_METADATA_HOST"] == "127.0.0.1"
+    assert os.environ["GCE_METADATA_IP"] == "127.0.0.1"
+
+
+@pytest.mark.usefixtures("exits")
+def test_worker_refuses_to_start_outside_dev_without_a_public_hostname(monkeypatch: pytest.MonkeyPatch):
+    started: list[bool] = []
+    monkeypatch.setattr(cli, "run_worker", lambda *args: started.append(True))
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setattr(flags, "XNGIN_PUBLIC_HOSTNAME", "")
+    with pytest.raises(MisconfiguredError, match="XNGIN_PUBLIC_HOSTNAME"):
+        cli.run()
+    assert not started

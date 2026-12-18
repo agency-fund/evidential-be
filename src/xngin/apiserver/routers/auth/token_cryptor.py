@@ -52,6 +52,10 @@ class TokenCryptor:
         except ValueError as err:
             raise TokenCryptorMisconfiguredError(f"{self._keyset_env_var} is invalid") from err
 
+    def check_configured(self) -> None:
+        """Raises TokenCryptorMisconfiguredError unless the keyset is present and valid."""
+        self._new_keyset()
+
     def encrypt(self, plaintext: bytes | str, aad: bytes) -> str:
         return self._prefix + self._instance.encrypt(plaintext, aad)
 

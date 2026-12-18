@@ -1,3 +1,5 @@
+import threading
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -29,17 +31,35 @@ def healthcheck_db(
     return {"status": "ok", "db_time": now}
 
 
-@router.get("/deadlock")
+_DEADLOCK_IN_FLIGHT = threading.Lock()
+
+
+def limit_deadlock_healthcheck() -> Generator[None]:
+    """Admits one deadlock healthcheck at a time, and only in dev environments.
+
+    Each call holds two pooled database connections until Postgres' deadlock_timeout. Use this as a decorator-level
+    dependency so that a refused request takes no connection.
+    """
+    if not flags.is_dev_environment():
+        raise HTTPException(status_code=404)
+    if not _DEADLOCK_IN_FLIGHT.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Another deadlock healthcheck is in progress.")
+    try:
+        yield
+    finally:
+        _DEADLOCK_IN_FLIGHT.release()
+
+
+@router.get("/deadlock", dependencies=[Depends(limit_deadlock_healthcheck)])
 def healthcheck_deadlock(
     session: Annotated[Session, Depends(xngin_sync_db_session)],
 ):
     """Deadlock this request's transaction with another one, to exercise the API's handling of deadlocks.
 
-    Available only in dev environments. Postgres notices the deadlock after its deadlock_timeout and rolls back one of
-    the two transactions, raising an error that exceptionhandlers.py transforms into a 409.
+    Available only in dev environments (ENVIRONMENT=dev), one request at a time. Postgres notices the deadlock after
+    its deadlock_timeout and rolls back one of the two transactions, raising an error that exceptionhandlers.py
+    transforms into a 409.
     """
-    if not flags.is_dev_environment():
-        raise HTTPException(status_code=404)
 
     def lock(target: Session, key: int):
         target.execute(sqlalchemy.select(sqlalchemy.func.pg_advisory_xact_lock(0xDEAD, key)))

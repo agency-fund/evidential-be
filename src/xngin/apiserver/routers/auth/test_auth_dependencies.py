@@ -18,7 +18,6 @@ from xngin.apiserver.routers.admin.admin_common import DEFAULT_NO_DWH_SOURCE_NAM
 from xngin.apiserver.routers.admin.test_admin_api import find_ds_with_name
 from xngin.apiserver.routers.auth import auth_dependencies
 from xngin.apiserver.routers.auth.auth_dependencies import (
-    AIRPLANE_TOKEN,
     PRIVILEGED_TOKEN_FOR_TESTING,
     SESSION_TOKEN_LIFETIME,
     SESSION_TOKEN_PREFIX,
@@ -639,17 +638,3 @@ def test_first_user_bootstrap_ignores_signup_policy(xngin_session: Session):
     assert first_user.is_privileged
     xngin_session.refresh(first_user, ["organizations"])
     assert [o.name for o in first_user.organizations] == ["founder's Organization"]
-
-
-def test_airplane_mode_creates_privileged_user_regardless_of_signup_policy(
-    xngin_session: Session, monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.setattr(flags, "AIRPLANE_MODE", True)
-    monkeypatch.setattr(flags, "XNGIN_DEVDWH_DSN", "")
-    _set_signup_policy(xngin_session, "existing")
-
-    user = require_user_from_token(xngin_session, TESTING_TOKENS[AIRPLANE_TOKEN])
-
-    assert user.is_privileged
-    xngin_session.refresh(user, ["organizations"])
-    assert [o.name for o in user.organizations] == ["testing's Organization"]
