@@ -41,6 +41,7 @@ def setup():
         dsn=sentry_dsn,
         environment=os.environ.get("ENVIRONMENT", "local"),
         send_default_pii=False,
+        include_local_variables=False,
         event_scrubber=sentry_sdk.scrubber.EventScrubber(denylist=denylist, pii_denylist=pii_denylist),
         # "Continuous Profiling"
         traces_sample_rate=1.0,
