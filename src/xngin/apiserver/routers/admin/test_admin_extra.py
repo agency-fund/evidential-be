@@ -133,7 +133,7 @@ def test_datasources_hide_credentials(
     match dsn:
         case PostgresDsn() | RedshiftDsn():
             revised_pg = dsn.model_copy(deep=True)
-            revised_pg.dbname = "newdatabase"
+            revised_pg.search_path = "newschema"
             revised_pg.password = Hidden()
             update_request = UpdateDatasourceRequest(dsn=revised_pg)
         case BqDsn():
@@ -146,7 +146,8 @@ def test_datasources_hide_credentials(
     after_second_revision = (xngin_session.get_one(tables.Datasource, datasource_id)).get_config()
     match after_second_revision.dwh, after_revision.dwh:
         case settings.Dsn() as second, settings.Dsn() as first:
-            assert second.dbname == "newdatabase"
+            assert second.search_path == "newschema"
+            assert second.dbname == first.dbname
             assert second.host == first.host
             assert second.password == first.password
             assert second.password == "updated"
