@@ -2366,6 +2366,52 @@ def test_update_experiment_invalid(
         )
 
 
+def test_update_experiment_rejects_a_date_without_a_utc_offset(testing_experiment, aclient: AdminAPIClient):
+    for field in ("start_date", "end_date"):
+        response = aclient.client.patch(
+            f"/v1/m/datasources/{testing_experiment.datasource_id}/experiments/{testing_experiment.id}",
+            json={field: "2099-01-01T00:00:00"},
+        )
+
+        assert response.status_code == 422, response.content
+        assert [(error["type"], error["loc"]) for error in response.json()["detail"]] == [
+            ("timezone_aware", ["body", field])
+        ]
+
+    response = aclient.client.patch(
+        f"/v1/m/datasources/{testing_experiment.datasource_id}/experiments/{testing_experiment.id}",
+        json={"end_date": "2099-01-01T00:00:00-05:00"},
+    )
+    assert response.status_code == 204, response.content
+    updated = aclient.get_experiment_for_ui(
+        datasource_id=testing_experiment.datasource_id, experiment_id=testing_experiment.id
+    ).data
+    assert updated.config.design_spec.end_date == datetime(2099, 1, 1, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("start_date", "end_date", "rejected"),
+    [
+        ("2024-01-01T00:00:00", "2099-01-01T00:00:00Z", ["start_date"]),
+        ("2024-01-01T00:00:00Z", "2099-01-01T00:00:00", ["end_date"]),
+        ("2024-01-01T00:00:00", "2099-01-01T00:00:00", ["start_date", "end_date"]),
+    ],
+)
+def test_create_experiment_rejects_a_date_without_a_utc_offset(
+    testing_datasource, aclient: AdminAPIClient, start_date, end_date, rejected
+):
+    body = make_create_preassigned_experiment_request(desired_n=10).model_dump(mode="json")
+    body["design_spec"]["start_date"] = start_date
+    body["design_spec"]["end_date"] = end_date
+
+    response = aclient.client.post(f"/v1/m/datasources/{testing_datasource.datasource_id}/experiments", json=body)
+
+    assert response.status_code == 422, response.content
+    assert [(error["type"], error["loc"][-1]) for error in response.json()["detail"]] == [
+        ("timezone_aware", field) for field in rejected
+    ]
+
+
 def test_update_experiment_end_date_keeps_preassigned_experiment_stopped(testing_experiment, aclient: AdminAPIClient):
     """A preassigned experiment's participants are fixed, so extending its end date must not resume assignments."""
     datasource_id = testing_experiment.datasource_id
