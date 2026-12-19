@@ -154,6 +154,18 @@ def test_list_users_pagination(aclient: AdminAPIClient):
     assert pages_fetched >= 3
 
 
+def test_list_organizations_page_token_rejected_for_another_user(
+    aclient_unpriv: AdminAPIClient, aclient_unpriv_2: AdminAPIClient
+):
+    for name in ("token-owner-a", "token-owner-b"):
+        aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name=name))
+    page = aclient_unpriv.list_organizations(page_size=1).data
+    assert page.next_page_token
+    assert aclient_unpriv.list_organizations(page_token=page.next_page_token).data.items
+    with expect_status_code(400, text="Invalid page_token"):
+        aclient_unpriv_2.list_organizations(page_token=page.next_page_token)
+
+
 def test_list_users_sorted_by_email_asc(aclient: AdminAPIClient):
     org_id = aclient.create_organizations(body=CreateOrganizationRequest(name="sort-test")).data.id
     for email in ("zeta@example.com", "alpha@example.com", "mu@example.com"):
