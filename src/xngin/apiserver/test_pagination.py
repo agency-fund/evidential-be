@@ -1,14 +1,19 @@
 import base64
 import json
+import os
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from chafernet import Chafernet
 from sqlalchemy import Column, Engine, Integer, MetaData, String, Table, create_engine, select
 
 # ruff: noqa: PLC2701
+from xngin.apiserver import flags
 from xngin.apiserver.pagination import (
     MAX_PAGE_TOKEN_AGE_SECONDS,
+    PAGE_TOKEN_PREFIX,
     InvalidPageTokenError,
     PaginationQuery,
     SortField,
@@ -17,8 +22,11 @@ from xngin.apiserver.pagination import (
     _encode_datetime,
     _encode_page_token,
     build_next_page_token,
+    page_token_context,
     paginate,
 )
+
+CTX = page_token_context("test_operation", "u_test")
 
 
 @pytest.fixture(name="engine")
@@ -31,45 +39,57 @@ def fixture_engine():
 
 
 def test_page_token_round_trip():
-    token = _encode_page_token(["sn_abc123", 42])
-    cursor = _decode_page_token(token)
-    assert cursor.created_at > 0
-    assert cursor.keys == ["sn_abc123", 42]
+    token = _encode_page_token(["sn_abc123", 42], CTX)
+    assert token.startswith(PAGE_TOKEN_PREFIX)
+    assert _decode_page_token(token, CTX).keys == ["sn_abc123", 42]
 
 
 def test_page_token_round_trip_with_microseconds():
     ts = datetime(2025, 6, 15, 10, 30, 0, 123456, tzinfo=UTC)
-    token = _encode_page_token([_encode_datetime(ts), "ev_xyz"])
-    cursor = _decode_page_token(token)
+    token = _encode_page_token([_encode_datetime(ts), "ev_xyz"], CTX)
+    cursor = _decode_page_token(token, CTX)
     assert _decode_datetime(cursor.keys[0]) == ts
     assert cursor.keys[1] == "ev_xyz"
 
 
-def test_page_token_uses_compact_aliases():
-    token = _encode_page_token(["v1", "v2"])
-    padded = token + "=" * (-len(token) % 4)
-    payload = json.loads(base64.urlsafe_b64decode(padded))
-    assert payload["k"] == ["v1", "v2"]
-    assert isinstance(payload["c"], int)
-
-
-def test_decode_expired_token():
-    now = int(datetime.now(UTC).timestamp())
-    payload = {"c": now - MAX_PAGE_TOKEN_AGE_SECONDS - 1, "k": ["v1"]}
-    token = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+@pytest.mark.parametrize(
+    "other_context",
+    [page_token_context("other_operation", "u_test"), page_token_context("test_operation", "u_other")],
+    ids=["other_operation", "other_user"],
+)
+def test_decode_rejects_token_from_another_context(other_context):
+    token = _encode_page_token(["v1"], CTX)
     with pytest.raises(InvalidPageTokenError, match="Invalid page token"):
-        _decode_page_token(token)
+        _decode_page_token(token, other_context)
 
 
-def test_decode_invalid_token():
+@pytest.mark.parametrize("prefix", ["", PAGE_TOKEN_PREFIX], ids=["unprefixed", "prefixed"])
+def test_decode_rejects_unsigned_token(prefix):
+    unsigned = base64.urlsafe_b64encode(json.dumps({"k": [1, 2]}).encode()).decode()
     with pytest.raises(InvalidPageTokenError, match="Invalid page token"):
-        _decode_page_token("not-a-valid-token!!!")
+        _decode_page_token(prefix + unsigned, CTX)
 
 
-def test_decode_empty_json():
-    token = base64.urlsafe_b64encode(b"{}").decode().rstrip("=")
+@pytest.mark.parametrize(
+    "issued_at",
+    [
+        int(time.time()) - MAX_PAGE_TOKEN_AGE_SECONDS - 1,
+        int(time.time()) + 3600,
+    ],
+    ids=["expired", "future"],
+)
+def test_decode_rejects_token_outside_its_time_window(issued_at):
+    chafernet = Chafernet(os.environ[flags.ENV_SESSION_TOKEN_KEYSET])
+    token = PAGE_TOKEN_PREFIX + chafernet.encrypt(b'{"k":["v1"]}', CTX, current_time=issued_at)
     with pytest.raises(InvalidPageTokenError, match="Invalid page token"):
-        _decode_page_token(token)
+        _decode_page_token(token, CTX)
+
+
+def test_decode_rejects_authentic_token_with_invalid_payload():
+    chafernet = Chafernet(os.environ[flags.ENV_SESSION_TOKEN_KEYSET])
+    token = PAGE_TOKEN_PREFIX + chafernet.encrypt(b'{"k":[]}', CTX)
+    with pytest.raises(InvalidPageTokenError, match="Invalid page token"):
+        _decode_page_token(token, CTX)
 
 
 def test_paginate_supports_multi_field_cursor_desc(engine: Engine):
@@ -92,14 +112,14 @@ def test_paginate_supports_multi_field_cursor_desc(engine: Engine):
                 {"id": "a", "score": 3},
             ],
         )
-        token = _encode_page_token([5, "d"])
+        token = _encode_page_token([5, "d"], CTX)
         query = paginate(
             select(events.c.score, events.c.id),
             [
                 SortField.numeric(column=events.c.score, attr="score", direction="desc"),
                 SortField(column=events.c.id, attr="id", direction="desc"),
             ],
-            PaginationQuery(page_size=10, page_token=token),
+            PaginationQuery(page_size=10, page_token=token, context=CTX),
         )
         rows = conn.execute(query).all()
     assert rows == [(5, "c"), (4, "z"), (3, "a")]
@@ -126,14 +146,14 @@ def test_paginate_supports_multi_field_cursor_mixed_directions_with_tiebreaker(e
                 {"id": "x", "score": 4},
             ],
         )
-        token = _encode_page_token([5, "b"])
+        token = _encode_page_token([5, "b"], CTX)
         query = paginate(
             select(events.c.score, events.c.id),
             [
                 SortField.numeric(column=events.c.score, attr="score", direction="desc"),
                 SortField(column=events.c.id, attr="id", direction="asc"),
             ],
-            PaginationQuery(page_size=10, page_token=token),
+            PaginationQuery(page_size=10, page_token=token, context=CTX),
         )
         rows = conn.execute(query).all()
     assert rows == [(5, "d"), (4, "w"), (4, "x")]
@@ -159,14 +179,14 @@ def test_paginate_applies_skip_after_cursor(engine: Engine):
                 {"id": "a", "score": 3},
             ],
         )
-        token = _encode_page_token([5, "d"])
+        token = _encode_page_token([5, "d"], CTX)
         query = paginate(
             select(events.c.score, events.c.id),
             [
                 SortField.numeric(column=events.c.score, attr="score", direction="desc"),
                 SortField(column=events.c.id, attr="id", direction="desc"),
             ],
-            PaginationQuery(page_size=10, page_token=token, skip=1),
+            PaginationQuery(page_size=10, page_token=token, context=CTX, skip=1),
         )
         rows = conn.execute(query).all()
     assert rows == [(4, "z"), (3, "a")]
@@ -181,7 +201,7 @@ def test_paginate_rejects_cursor_with_wrong_field_count(engine: Engine):
         Column("score", Integer, nullable=False),
     )
     metadata.create_all(engine)
-    token = _encode_page_token([5])
+    token = _encode_page_token([5], CTX)
     with pytest.raises(InvalidPageTokenError, match="Invalid page token"):
         paginate(
             select(events.c.score, events.c.id),
@@ -189,7 +209,7 @@ def test_paginate_rejects_cursor_with_wrong_field_count(engine: Engine):
                 SortField.numeric(column=events.c.score, attr="score", direction="desc"),
                 SortField(column=events.c.id, attr="id", direction="desc"),
             ],
-            PaginationQuery(page_size=10, page_token=token),
+            PaginationQuery(page_size=10, page_token=token, context=CTX),
         )
 
 
@@ -212,7 +232,9 @@ def test_build_next_page_token_no_more_pages():
         SortField.timestamp(column=Column("created_at"), attr="created_at", direction="desc"),
         SortField(column=Column("id"), attr="id", direction="desc"),
     ]
-    trimmed, token = build_next_page_token(rows, page_size=5, ordering=sort_fields)
+    trimmed, token = build_next_page_token(
+        rows, sort_fields, PaginationQuery(page_size=5, page_token=None, context=CTX)
+    )
     assert trimmed == rows
     assert token == ""
 
@@ -227,12 +249,14 @@ def test_build_next_page_token_has_more_pages():
         SortField.timestamp(column=Column("created_at"), attr="created_at", direction="desc"),
         SortField(column=Column("id"), attr="id", direction="desc"),
     ]
-    trimmed, token = build_next_page_token(rows, page_size=2, ordering=sort_fields)
+    trimmed, token = build_next_page_token(
+        rows, sort_fields, PaginationQuery(page_size=2, page_token=None, context=CTX)
+    )
     assert len(trimmed) == 2
     assert trimmed[0].id == "c"
     assert trimmed[1].id == "b"
     assert token != ""
-    cursor = _decode_page_token(token)
+    cursor = _decode_page_token(token, CTX)
     assert _decode_datetime(cursor.keys[0]) == datetime(2025, 1, 2, tzinfo=UTC)
     assert cursor.keys[1] == "b"
 
@@ -246,6 +270,8 @@ def test_build_next_page_token_exact_page_size():
         SortField.timestamp(column=Column("created_at"), attr="created_at", direction="desc"),
         SortField(column=Column("id"), attr="id", direction="desc"),
     ]
-    trimmed, token = build_next_page_token(rows, page_size=2, ordering=sort_fields)
+    trimmed, token = build_next_page_token(
+        rows, sort_fields, PaginationQuery(page_size=2, page_token=None, context=CTX)
+    )
     assert len(trimmed) == 2
     assert token == ""
