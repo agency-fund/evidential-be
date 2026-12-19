@@ -43,11 +43,11 @@
 | src/xngin/apiserver/pagination.py                                                  |      116 |       14 |     88% |47-48, 53-55, 61, 68, 98, 233, 235, 246-249 |
 | src/xngin/apiserver/request\_encapsulation\_middleware.py                          |       69 |        3 |     96% |   113-115 |
 | src/xngin/apiserver/routers/admin/admin\_api.py                                    |      659 |       21 |     97% |272, 284, 295, 299, 513, 1268-1272, 1458, 1494, 1643, 1692-1698, 1713, 1720, 1748, 2031, 2074 |
-| src/xngin/apiserver/routers/admin/admin\_api\_converters.py                        |       65 |        7 |     89% |75-76, 86, 114-115, 125-126 |
+| src/xngin/apiserver/routers/admin/admin\_api\_converters.py                        |       73 |        7 |     90% |102-103, 113, 141-142, 152-153 |
 | src/xngin/apiserver/routers/admin/admin\_api\_types.py                             |      167 |        2 |     99% |    46, 48 |
 | src/xngin/apiserver/routers/admin/generic\_handlers.py                             |       21 |        1 |     95% |        47 |
 | src/xngin/apiserver/routers/admin/test\_admin\_api.py                              |     1936 |        3 |     99% |2938, 2951-2952 |
-| src/xngin/apiserver/routers/admin/test\_admin\_extra.py                            |      111 |        5 |     95% |99, 130-131, 159-160 |
+| src/xngin/apiserver/routers/admin/test\_admin\_extra.py                            |      112 |        5 |     96% |99, 130-131, 160-161 |
 | src/xngin/apiserver/routers/admin/test\_admin\_users\_api.py                       |      393 |        1 |     99% |        34 |
 | src/xngin/apiserver/routers/admin\_integrations/admin\_integrations\_api.py        |      152 |        2 |     99% |  174, 397 |
 | src/xngin/apiserver/routers/admin\_integrations/admin\_integrations\_api\_types.py |       15 |        1 |     93% |        26 |
@@ -122,9 +122,9 @@
 | src/xngin/xsecrets/secretservice.py                                                |       64 |        7 |     89% |37, 45-46, 51-52, 104, 126 |
 | src/xngin/xsecrets/test\_gcp\_kms\_provider.py                                     |      103 |       26 |     75% |40-42, 170-175, 182-189, 195-199, 206, 213-224 |
 | src/xngin/xsecrets/test\_nacl\_provider.py                                         |       48 |        1 |     98% |        25 |
-| **TOTAL**                                                                          | **25881** | **1270** | **95%** |           |
+| **TOTAL**                                                                          | **26007** | **1270** | **95%** |           |
 
-141 files skipped due to complete coverage.
+142 files skipped due to complete coverage.
 
 
 ## Setup coverage badge
