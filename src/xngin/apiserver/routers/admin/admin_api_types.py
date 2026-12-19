@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 from annotated_types import Ge, Le
 from humanize import precisedelta
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from xngin.apiserver.common_field_types import FieldName
 from xngin.apiserver.dns.safe_resolve import DnsLookupError, safe_resolve
@@ -658,9 +658,9 @@ class UpdateExperimentRequest(AdminApiBaseModel):
     name: Annotated[str | None, Field(max_length=MAX_LENGTH_OF_NAME_VALUE)] = None
     description: Annotated[str | None, Field(max_length=MAX_LENGTH_OF_DESCRIPTION_VALUE)] = None
     design_url: Annotated[str | None, Field(max_length=MAX_LENGTH_OF_URL_VALUE)] = None
-    start_date: Annotated[datetime | None, Field()] = None
+    start_date: Annotated[AwareDatetime | None, Field()] = None
     end_date: Annotated[
-        datetime | None,
+        AwareDatetime | None,
         Field(
             description=(
                 "New end date. Must be after the start date and at least "

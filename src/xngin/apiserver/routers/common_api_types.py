@@ -10,6 +10,7 @@ import sqlalchemy.sql
 from annotated_types import MaxLen, MinLen
 from pydantic import (
     AfterValidator,
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -1051,8 +1052,8 @@ class BaseDesignSpec(ApiBaseModel):
         Field(description="Optional URL to a more detailed experiment design doc."),
     ] = None
 
-    start_date: dt.datetime
-    end_date: dt.datetime
+    start_date: AwareDatetime
+    end_date: AwareDatetime
 
     # arms (at least two)
     arms: Annotated[Sequence[Arm], Field(..., min_length=2, max_length=MAX_NUMBER_OF_ARMS)]
