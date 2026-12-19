@@ -4,9 +4,12 @@ import os
 import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import Annotated
 
 import pytest
 from chafernet import Chafernet
+from fastapi import APIRouter, Depends, Query
+from fastapi.routing import APIRoute
 from sqlalchemy import Column, Engine, Integer, MetaData, String, Table, create_engine, select
 
 # ruff: noqa: PLC2701
@@ -17,6 +20,7 @@ from xngin.apiserver.pagination import (
     InvalidPageTokenError,
     PaginationQuery,
     SortField,
+    _bound_query_parameters,
     _decode_datetime,
     _decode_page_token,
     _encode_datetime,
@@ -24,9 +28,10 @@ from xngin.apiserver.pagination import (
     build_next_page_token,
     page_token_context,
     paginate,
+    pagination_query_params,
 )
 
-CTX = page_token_context("test_operation", "u_test")
+CTX = page_token_context("test_operation", "u_test", {"query:status": ["a", "b"]})
 
 
 @pytest.fixture(name="engine")
@@ -54,8 +59,13 @@ def test_page_token_round_trip_with_microseconds():
 
 @pytest.mark.parametrize(
     "other_context",
-    [page_token_context("other_operation", "u_test"), page_token_context("test_operation", "u_other")],
-    ids=["other_operation", "other_user"],
+    [
+        page_token_context("other_operation", "u_test", {"query:status": ["a", "b"]}),
+        page_token_context("test_operation", "u_other", {"query:status": ["a", "b"]}),
+        page_token_context("test_operation", "u_test", {"query:status": ["a"]}),
+        page_token_context("test_operation", "u_test", {"query:status": ["a", "b"], "query:tag": [""]}),
+    ],
+    ids=["other_operation", "other_user", "other_values", "extra_query_parameter"],
 )
 def test_decode_rejects_token_from_another_context(other_context):
     token = _encode_page_token(["v1"], CTX)
@@ -90,6 +100,12 @@ def test_decode_rejects_authentic_token_with_invalid_payload():
     token = PAGE_TOKEN_PREFIX + chafernet.encrypt(b'{"k":[]}', CTX)
     with pytest.raises(InvalidPageTokenError, match="Invalid page token"):
         _decode_page_token(token, CTX)
+
+
+def test_page_token_context_ignores_order_of_values():
+    token = _encode_page_token(["v1"], CTX)
+    same = page_token_context("test_operation", "u_test", {"query:status": ["b", "a"]})
+    assert _decode_page_token(token, same).keys == ["v1"]
 
 
 def test_paginate_supports_multi_field_cursor_desc(engine: Engine):
@@ -275,3 +291,20 @@ def test_build_next_page_token_exact_page_size():
     )
     assert len(trimmed) == 2
     assert token == ""
+
+
+def test_bound_query_parameters_are_declared_parameters_other_than_pagination():
+    router = APIRouter()
+
+    @router.get("/things/{thing_id}")
+    def list_things(
+        thing_id: str,
+        pagination: Annotated[PaginationQuery, Depends(pagination_query_params)],
+        status: Annotated[list[str] | None, Query(alias="state")] = None,
+        name_contains: str | None = None,
+    ):
+        del thing_id, pagination, status, name_contains
+
+    route = router.routes[0]
+    assert isinstance(route, APIRoute)
+    assert _bound_query_parameters(route) == {"state", "name_contains"}

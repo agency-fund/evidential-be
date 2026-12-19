@@ -1,5 +1,6 @@
 """Cursor-based pagination utilities following Google AIP-158."""
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -7,6 +8,7 @@ from typing import Annotated, Any, Literal
 
 from chafernet import Context, InvalidTokenError
 from fastapi import Depends, Query, Request
+from fastapi.dependencies.utils import get_flat_dependant
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Select, and_, or_
@@ -22,6 +24,8 @@ MAX_PAGE_SIZE = 100
 MAX_PAGE_TOKEN_AGE_SECONDS = 3 * 24 * 60 * 60
 PAGE_TOKEN_DOMAIN = "xngin-page-token.v1"  # noqa: S105
 PAGE_TOKEN_PREFIX = "xp_"  # noqa: S105
+# Query parameters that may change from one page to the next without invalidating the page token.
+PAGINATION_QUERY_PARAMETERS = frozenset({"page_size", "page_token", "skip"})
 
 # Page tokens share the session token keyset; their Context keeps them from being accepted as session tokens.
 _page_token_cryptor = TokenCryptor(
@@ -39,12 +43,40 @@ class InvalidPageTokenError(Exception):
         super().__init__(message)
 
 
-def page_token_context(route_name: str, user_id: str) -> Context:
-    """Returns the Context that binds page tokens to the route and user that they were issued for.
+def page_token_context(route_name: str, user_id: str, parameters: Mapping[str, Sequence[str]]) -> Context:
+    """Returns the Context that binds page tokens to the request that they were issued for.
 
-    This keeps a token from being replayed on another endpoint or by another user.
+    A token is accepted only by the same route and user, and only with the same values of every parameter that
+    decides which rows the result contains. That is every path parameter and declared query parameter except
+    page_token, page_size, and skip. Those three only choose where to read within the result, so a client may change
+    them between pages. Binding the rest keeps a token's cursor from being applied to a different result, where it
+    could expose rows the original request would not have returned. Repeated values may be given in any order.
     """
-    return Context(PAGE_TOKEN_DOMAIN, route_name.encode(), user_id.encode())
+    canonical = json.dumps(
+        {name: sorted(values) for name, values in parameters.items()}, sort_keys=True, separators=(",", ":")
+    )
+    return Context(PAGE_TOKEN_DOMAIN, route_name.encode(), user_id.encode(), canonical.encode())
+
+
+def _bound_query_parameters(route: APIRoute) -> frozenset[str]:
+    """Returns the names of the query parameters that the route declares, other than the pagination parameters.
+
+    These come from the route as its router declares it, so a dependency that include_router() adds is not included.
+    """
+    declared = {param.alias for param in get_flat_dependant(route.dependant).query_params}
+    return frozenset(declared - PAGINATION_QUERY_PARAMETERS)
+
+
+def _request_parameters(request: Request, route: APIRoute) -> dict[str, list[str]]:
+    """Returns the request's path parameters and declared query parameters, as sent, keyed by kind and name.
+
+    Undeclared query parameters, such as a client's cache-busting parameter, are not included.
+    """
+    parameters = {f"path:{name}": [str(value)] for name, value in request.path_params.items()}
+    for name in _bound_query_parameters(route):
+        if values := request.query_params.getlist(name):
+            parameters[f"query:{name}"] = values
+    return parameters
 
 
 class PageCursor(BaseModel):
@@ -112,7 +144,8 @@ def _make_pagination_query_params(
 ) -> Callable[..., PaginationQuery]:
     """Build a FastAPI dependency for cursor pagination with per-endpoint limits.
 
-    The dependency requires an authenticated user, and binds page tokens to the route's name and that user.
+    The dependency requires an authenticated user, and binds page tokens to the route's name, that user, and
+    the request's path parameters and declared query parameters other than the pagination parameters.
     Pass max_page_size=None to remove the upper bound entirely.
     """
     if max_page_size is not None and default_page_size > max_page_size:
@@ -142,7 +175,7 @@ def _make_pagination_query_params(
         return PaginationQuery(
             page_size=page_size,
             page_token=page_token or None,
-            context=page_token_context(route.name, user.id),
+            context=page_token_context(route.name, user.id, _request_parameters(request, route)),
             skip=skip,
         )
 
