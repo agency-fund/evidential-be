@@ -11,6 +11,7 @@ from collections.abc import Generator
 
 import pytest
 import sqlalchemy
+from chafernet import Keyset
 from loguru import logger
 from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
@@ -86,6 +87,14 @@ def safe_resolve_testing_mode():
     """Configure safe_resolve for unit tests: never perform real DNS resolution and allow private IPs."""
     safe_resolve.ALLOW_CONNECTING_TO_PRIVATE_IPS = True
     safe_resolve.INTERCEPT_DNS_FOR_TESTING = True
+
+
+@pytest.fixture(scope="session", autouse=True)
+def fixture_session_token_keyset() -> Generator[None]:
+    """Provides a random session token keyset, which also encrypts page tokens."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(flags.ENV_SESSION_TOKEN_KEYSET, Keyset.generate().to_base64())
+        yield
 
 
 @pytest.fixture(autouse=True)
