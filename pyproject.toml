@@ -16,19 +16,18 @@ dependencies = [
     "httpx2>=2.12.0,<3",
     "humanize>=4.16.0",
     "loguru>=0.7.3,<0.8.0",
-    "numpy>=2.3,<2.4",
-    "orjson>=3.11.7,<4",
+    "numpy>=2.5.5,<2.6",
     "pandas>=2.3.3,<3",
-    "psycopg2-binary>=2.9.11,<3; sys_platform == 'darwin'",
-    "psycopg2>=2.9.11,<3; sys_platform == 'linux'",
+    "psycopg2-binary>=2.9.13,<3; sys_platform == 'darwin'",
+    "psycopg2>=2.9.13,<3; sys_platform == 'linux'",
     "psycopg[binary]>=3.3.2,<4",
-    "pydantic>=2.13.4,<2.14",
+    "pydantic>=2.14.4,<2.15",
     "pyjwt[crypto]>=2.15.0,<3",
     "pynacl>=1.6.2",
     "python-jsonpath>=2.0.1",
-    "pyyaml>=6.0.3,<7",
+    "pyyaml>=6.0.5,<7",
     "requests>=2.31.0,<3",
-    "scipy>=1.12.0,<2",
+    "scipy>=1.18.1,<2",
     "sentry-sdk[fastapi,loguru,sqlalchemy]>=2.63.0,<3",
     "sqlalchemy-bigquery>=1.16.0,<2",
     "sqlalchemy>=2.0.48,<2.1",
@@ -58,12 +57,12 @@ dev = [
     "pytest-randomly>=4.0.1",
     "pytest-xdist>=3.8,<4",
     "pytest>=9.0.3,<10",
-    "ruff==0.17.1",
-    "scipy-stubs>=1.16.2,<2",
-    "types-cachetools>=6.0.0.20250525",
-    "types-psycopg2>=2.9.10,<3",
-    "types-pyyaml>=6.0.12,<7",
-    "zstandard>=0.25.0,<0.26", # undeclared dependency of pandas-gbq
+    "ruff>=0.17.7,<0.18",
+    "scipy-stubs>=1.18.1.1,<2",
+    "types-cachetools>=5.5,<6",
+    "types-psycopg2>=2.9.21.20261206,<3",
+    "types-pyyaml>=6.0.12.20261206,<7",
+    "zstandard>=0.26.0,<0.27", # optional dependency pandas uses to read .zst files
 ]
 
 [build-system]
@@ -97,6 +96,7 @@ filterwarnings = [
 ]
 env = [
     "SENTRY_DSN=", # Disable Sentry in unit tests.
+    "D:ENVIRONMENT=dev",
     # Unless overridden, keep OpenBLAS (used by numpy and scipy) and the Arrow thread pool (used by pandas) from starting
     # a thread per CPU in every pytest-xdist worker, which triples the CPU cost of importing them and oversubscribes the
     # CPUs. This is too late for the main pytest process, as pytest-randomly has already imported numpy, but the

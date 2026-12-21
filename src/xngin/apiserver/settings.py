@@ -23,6 +23,7 @@ from sqlalchemy import make_url
 from xngin.apiserver.certs import get_amazon_trust_ca_bundle_path
 from xngin.apiserver.dwh import dwh_utils
 from xngin.apiserver.routers.common_api_types import (
+    validate_gcp_service_account_endpoints,
     validate_gcp_service_account_info_json,
 )
 from xngin.xsecrets import secretservice
@@ -93,6 +94,7 @@ class GcpServiceAccountInfo(ConfigBaseModel):
             description="The base64-encoded service account info in the canonical JSON form.",
             min_length=4,
             max_length=8000,
+            repr=False,
         ),
     ]
 
@@ -123,6 +125,13 @@ class GcpServiceAccountInfo(ConfigBaseModel):
         except binascii.Error as e:
             raise ValueError("Invalid base64 content") from e
         return value
+
+    def raise_unless_google_endpoints(self) -> None:
+        """Raises a ValueError if these (decrypted) credentials would send requests to non-Google endpoints.
+
+        This is not a field validator so that a datasource holding such credentials still loads and can be edited.
+        """
+        validate_gcp_service_account_endpoints(base64.b64decode(self.content_base64, validate=True))
 
 
 class GcpServiceAccountFile(ConfigBaseModel):
@@ -191,6 +200,7 @@ class BqDsn(ConfigBaseModel, BaseDsn, EncryptedDsn):
     def to_sqlalchemy_url(self) -> sqlalchemy.URL:
         qopts = {}
         if self.credentials.type == "serviceaccountinfo":
+            self.credentials.raise_unless_google_endpoints()
             qopts["credentials_base64"] = self.credentials.content_base64
         elif self.credentials.type == "serviceaccountfile":
             qopts["credentials_path"] = self.credentials.path
@@ -213,7 +223,7 @@ class Dsn(ConfigBaseModel, BaseDsn, EncryptedDsn):
     port: Annotated[int, Field(ge=1024, le=65535)] = 5432
     user: str
     # Note: this field may be stored in an encrypted form.
-    password: str
+    password: str = Field(repr=False)
     dbname: str
     sslmode: Literal["disable", "require", "verify-ca", "verify-full"]
     # Specify the order in which schemas are searched if your dwh supports it.

@@ -10,6 +10,7 @@ import sqlalchemy.sql
 from annotated_types import MaxLen, MinLen
 from pydantic import (
     AfterValidator,
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -1051,8 +1052,8 @@ class BaseDesignSpec(ApiBaseModel):
         Field(description="Optional URL to a more detailed experiment design doc."),
     ] = None
 
-    start_date: dt.datetime
-    end_date: dt.datetime
+    start_date: AwareDatetime
+    end_date: AwareDatetime
 
     # arms (at least two)
     arms: Annotated[Sequence[Arm], Field(..., min_length=2, max_length=MAX_NUMBER_OF_ARMS)]
@@ -2065,25 +2066,64 @@ class TurnConfigResponse(ApiBaseModel):
     arm_journey_map: dict[str, str]
 
 
+# Google has issued service account keys naming either of these token endpoints.
+GCP_SERVICE_ACCOUNT_TOKEN_URI = "https://oauth2.googleapis.com/token"  # noqa: S105
+GCP_SERVICE_ACCOUNT_LEGACY_TOKEN_URI = "https://accounts.google.com/o/oauth2/token"  # noqa: S105
+GCP_SERVICE_ACCOUNT_TOKEN_URIS = (GCP_SERVICE_ACCOUNT_TOKEN_URI, GCP_SERVICE_ACCOUNT_LEGACY_TOKEN_URI)
+GCP_SERVICE_ACCOUNT_UNIVERSE_DOMAIN = "googleapis.com"
+# Each of these fields must name a URL that starts with the given prefix.
+GCP_SERVICE_ACCOUNT_URL_PREFIXES = {
+    "auth_uri": "https://accounts.google.com/",
+    "auth_provider_x509_cert_url": "https://www.googleapis.com/",
+    "client_x509_cert_url": "https://www.googleapis.com/",
+}
+
+
 def validate_gcp_service_account_info_json(serviceaccount_json):
     """Raises a ValueError if decoded does not resemble a JSON string containing GCP Service Account info."""
     try:
         creds = json.loads(serviceaccount_json)
-        required_fields = {
-            "type",
-            "project_id",
-            "private_key_id",
-            "private_key",
-            "client_email",
-        }
-        if not all(field in creds for field in required_fields):
-            raise ValueError("Missing required fields in service account JSON")
-        if creds["type"] != "service_account":
-            raise ValueError('Service account JSON must have type="service_account"')
     except json.JSONDecodeError as e:
         raise ValueError("Invalid JSON in service account credentials") from e
-    else:
-        return serviceaccount_json
+    if not isinstance(creds, dict):
+        raise ValueError("Service account JSON must be an object")  # noqa: TRY004
+    required_fields = {
+        "type",
+        "project_id",
+        "private_key_id",
+        "private_key",
+        "client_email",
+    }
+    if not all(field in creds for field in required_fields):
+        raise ValueError("Missing required fields in service account JSON")
+    if creds["type"] != "service_account":
+        raise ValueError('Service account JSON must have type="service_account"')
+    return serviceaccount_json
+
+
+def validate_gcp_service_account_endpoints(serviceaccount_json):
+    """Raises a ValueError unless the GCP Service Account info only refers to Google's own endpoints.
+
+    The Google client libraries send requests to token_uri and to hosts derived from universe_domain, so other
+    values would let the uploader direct this server's requests to a host of their choosing. The other URL fields
+    must also point at Google. universe_domain is optional because not all keys have one.
+    """
+    try:
+        creds = json.loads(serviceaccount_json)
+    except json.JSONDecodeError as e:
+        raise ValueError("Invalid JSON in service account credentials") from e
+    if not isinstance(creds, dict):
+        raise ValueError("Service account JSON must be an object")  # noqa: TRY004
+    token_uri = creds.get("token_uri")
+    if not isinstance(token_uri, str) or token_uri not in GCP_SERVICE_ACCOUNT_TOKEN_URIS:
+        raise ValueError(f'Service account JSON must have token_uri="{GCP_SERVICE_ACCOUNT_TOKEN_URI}"')
+    for field, prefix in GCP_SERVICE_ACCOUNT_URL_PREFIXES.items():
+        value = creds.get(field)
+        if not isinstance(value, str) or not value.startswith(prefix):
+            raise ValueError(f'Service account JSON must have {field} starting with "{prefix}"')
+    if "universe_domain" in creds and creds["universe_domain"] != GCP_SERVICE_ACCOUNT_UNIVERSE_DOMAIN:
+        raise ValueError(f'Service account JSON must have universe_domain="{GCP_SERVICE_ACCOUNT_UNIVERSE_DOMAIN}"')
+    return serviceaccount_json
 
 
 type GcpServiceAccountBlob = Annotated[
@@ -2091,6 +2131,7 @@ type GcpServiceAccountBlob = Annotated[
     MinLen(4),
     MaxLen(MAX_GCP_SERVICE_ACCOUNT_LEN),
     AfterValidator(validate_gcp_service_account_info_json),
+    AfterValidator(validate_gcp_service_account_endpoints),
     Field(
         description="The service account info in the canonical JSON form. Required fields: type, project_id, "
         "private_key_id, private_key, client_email."

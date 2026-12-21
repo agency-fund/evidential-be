@@ -22,6 +22,8 @@ env:
   PIP_PROGRESS_BAR: "off"
   PYTHONUNBUFFERED: "1"
 
+  ENVIRONMENT: "dev"
+
   # Relax hostname checks in safe_resolve.
   ALLOW_CONNECTING_TO_PRIVATE_IPS: "1"
 

@@ -9,20 +9,42 @@ CREDENTIALS_UNAVAILABLE_MESSAGE = (
     "Credentials may only be omitted from datasource updates when the existing configuration uses the same "
     "type of credentials."
 )
+CREDENTIALS_DESTINATION_CHANGED_MESSAGE = (
+    "The password must be entered again when the host, port, user or database of the datasource changes, or when "
+    "its sslmode is weakened."
+)
+
+_SSLMODE_STRENGTH = {"disable": 0, "require": 1, "verify-ca": 2, "verify-full": 3}
 
 
 class CredentialsUnavailableError(Exception):
     """Raised when a mutation to a datasource was requested but the datasource's previous credentials are not usable."""
 
-    def __init__(self, *args):
-        super().__init__(CREDENTIALS_UNAVAILABLE_MESSAGE)
+    def __init__(self, message: str = CREDENTIALS_UNAVAILABLE_MESSAGE):
+        super().__init__(message)
+
+
+def _is_same_destination(new: settings.Dsn, current: settings.Dsn) -> bool:
+    """Returns True if the password stored for current may be reused to connect to new.
+
+    The driver is not compared: settings_dwh_to_api_dsn derives the API type from the hostname, so an unchanged
+    datasource can come back with a different driver than the one stored.
+    """
+    return (
+        new.host == current.host
+        and new.port == current.port
+        and new.user == current.user
+        and new.dbname == current.dbname
+        and _SSLMODE_STRENGTH[new.sslmode] >= _SSLMODE_STRENGTH[current.sslmode]
+    )
 
 
 def api_dsn_to_settings_dwh(dsn: aapi.Dsn, current: settings.Dwh | None = None) -> settings.Dwh:
     """Converts an Admin API DSN to a settings.Dwh.
 
-    The credentials from current, if available, and of a compatible type to dsn, will be used if dsn's credentials
-    are hidden.
+    Hidden credentials in dsn are taken from current. Raises CredentialsUnavailableError if current has no
+    credentials of that type, or if dsn would send a password to a different connection (see
+    _is_same_destination). BigQuery service account credentials are reused regardless of the project.
     """
     match dsn:
         case aapi.ApiOnlyDsn():
@@ -45,14 +67,15 @@ def api_dsn_to_settings_dwh(dsn: aapi.Dsn, current: settings.Dwh | None = None) 
                 credentials=credentials,
             )
         case aapi.PostgresDsn() | aapi.RedshiftDsn():
-            if isinstance(dsn.password, aapi.Hidden) and isinstance(current, settings.Dsn):
-                password = current.password
+            reused = current if isinstance(dsn.password, aapi.Hidden) and isinstance(current, settings.Dsn) else None
+            if reused is not None:
+                password = reused.password
             elif isinstance(dsn.password, aapi.RevealedStr):
                 password = dsn.password.value
             else:
                 raise CredentialsUnavailableError()
             if isinstance(dsn, aapi.PostgresDsn):
-                return settings.Dsn(
+                new = settings.Dsn(
                     driver="postgresql+psycopg",
                     host=dsn.host,
                     port=dsn.port,
@@ -62,16 +85,20 @@ def api_dsn_to_settings_dwh(dsn: aapi.Dsn, current: settings.Dwh | None = None) 
                     sslmode=dsn.sslmode,
                     search_path=dsn.search_path,
                 )
-            return settings.Dsn(
-                driver="postgresql+psycopg2",
-                host=dsn.host,
-                port=dsn.port,
-                user=dsn.user,
-                password=password,
-                dbname=dsn.dbname,
-                sslmode="verify-full",
-                search_path=dsn.search_path,
-            )
+            else:
+                new = settings.Dsn(
+                    driver="postgresql+psycopg2",
+                    host=dsn.host,
+                    port=dsn.port,
+                    user=dsn.user,
+                    password=password,
+                    dbname=dsn.dbname,
+                    sslmode="verify-full",
+                    search_path=dsn.search_path,
+                )
+            if reused is not None and not _is_same_destination(new, reused):
+                raise CredentialsUnavailableError(CREDENTIALS_DESTINATION_CHANGED_MESSAGE)
+            return new
         case _:
             raise TypeError(type(dsn))
 

@@ -217,10 +217,11 @@ def fixture_xngin_db_session(fixture_initialize_xngin_db_schema):
         yield sess
 
 
-@pytest.fixture(name="use_deterministic_random")
-def fixture_use_deterministic_random():
-    """Tests that want deterministic SQL random() behavior can request this fixture. This will only affect
-    SQLAlchemy expressions that use custom_functions.our_random().
+@pytest.fixture(name="use_deterministic_participants")
+def fixture_use_deterministic_participants():
+    """Tests that want participants sampled in a fixed order (by primary key) can request this fixture. This only
+    affects SQLAlchemy expressions that use custom_functions.Random(), i.e. sampling individual participants; cluster
+    sampling is made reproducible with random_state instead.
 
     pytest sets up fixtures in the order a test requests them, so request this one before fixtures that create
     experiments, such as testing_experiment; otherwise their participants are sampled randomly.

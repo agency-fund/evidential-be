@@ -11,7 +11,7 @@ import sentry_sdk
 import typer
 from loguru import logger
 
-from xngin.apiserver import customlogging, database
+from xngin.apiserver import customlogging, database, startup_checks
 from xngin.apiserver.worker.executor import AttemptExecutor, SystemClock
 from xngin.apiserver.worker.jobs.autofail import AutofailJob
 from xngin.apiserver.worker.jobs.bandit_update import BanditUpdateJob
@@ -133,6 +133,8 @@ def run(
     customlogging.setup()
     sentry.setup()
     secretservice.setup()
+    startup_checks.disable_google_default_credentials()
+    startup_checks.require_public_hostname()
 
     jobs = (
         # Snapshots retain their original behavior of running periodically, retrying failures hourly, and recording

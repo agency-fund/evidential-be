@@ -28,15 +28,15 @@ from xngin.apiserver.worker.tq.task_payload_types import WEBHOOK_OUTBOUND_TASK_T
 from xngin.events.webhook_sent import WebhookSentEvent
 
 SAMPLE_GCLOUD_SERVICE_ACCOUNT = {
-    "auth_provider_x509_cert_url": "",
-    "auth_uri": "",
+    "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
     "client_email": "",
     "client_id": "",
-    "client_x509_cert_url": "",
+    "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/sa",
     "private_key": "",
     "private_key_id": "",
     "project_id": "",
-    "token_uri": "",
+    "token_uri": "https://oauth2.googleapis.com/token",
     "type": "service_account",
     "universe_domain": "googleapis.com",
 }
@@ -133,7 +133,7 @@ def test_datasources_hide_credentials(
     match dsn:
         case PostgresDsn() | RedshiftDsn():
             revised_pg = dsn.model_copy(deep=True)
-            revised_pg.dbname = "newdatabase"
+            revised_pg.search_path = "newschema"
             revised_pg.password = Hidden()
             update_request = UpdateDatasourceRequest(dsn=revised_pg)
         case BqDsn():
@@ -146,7 +146,8 @@ def test_datasources_hide_credentials(
     after_second_revision = (xngin_session.get_one(tables.Datasource, datasource_id)).get_config()
     match after_second_revision.dwh, after_revision.dwh:
         case settings.Dsn() as second, settings.Dsn() as first:
-            assert second.dbname == "newdatabase"
+            assert second.search_path == "newschema"
+            assert second.dbname == first.dbname
             assert second.host == first.host
             assert second.password == first.password
             assert second.password == "updated"

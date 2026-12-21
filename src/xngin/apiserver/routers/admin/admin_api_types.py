@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 from annotated_types import Ge, Le
 from humanize import precisedelta
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from xngin.apiserver.common_field_types import FieldName
 from xngin.apiserver.dns.safe_resolve import DnsLookupError, safe_resolve
@@ -453,14 +453,14 @@ class RevealedStr(AdminApiBaseModel):
     """RevealedStr contains a credential."""
 
     type: Literal["revealed"] = "revealed"
-    value: str
+    value: str = Field(repr=False)
 
 
 class GcpServiceAccount(AdminApiBaseModel):
     """Describes a Google Cloud Platform service account."""
 
     type: Literal["serviceaccountinfo"] = "serviceaccountinfo"
-    content: GcpServiceAccountBlob
+    content: GcpServiceAccountBlob = Field(repr=False)
 
 
 class PostgresDsn(AdminApiBaseModel):
@@ -478,7 +478,9 @@ class PostgresDsn(AdminApiBaseModel):
             description=(
                 "This value must be a RevealedStr when creating the datasource or when updating a "
                 "datasource's credentials. It may be a Hidden when updating a datasource. When hidden, "
-                "the existing credentials are retained."
+                "the existing credentials are retained. The existing credentials are only retained for the "
+                "connection that they were entered for: a RevealedStr is required when the update changes the "
+                "host, port, user or dbname of the datasource, or weakens its sslmode."
             ),
         ),
     ]
@@ -502,7 +504,9 @@ class RedshiftDsn(AdminApiBaseModel):
             description=(
                 "This value must be a RevealedStr when creating the datasource or when updating a "
                 "datasource's credentials. It may be a Hidden when updating a datasource. When hidden, "
-                "the existing credentials are retained."
+                "the existing credentials are retained. The existing credentials are only retained for the "
+                "connection that they were entered for: a RevealedStr is required when the update changes the "
+                "host, port, user or dbname of the datasource."
             ),
         ),
     ]
@@ -722,9 +726,9 @@ class UpdateExperimentRequest(AdminApiBaseModel):
     name: Annotated[str | None, Field(max_length=MAX_LENGTH_OF_NAME_VALUE)] = None
     description: Annotated[str | None, Field(max_length=MAX_LENGTH_OF_DESCRIPTION_VALUE)] = None
     design_url: Annotated[str | None, Field(max_length=MAX_LENGTH_OF_URL_VALUE)] = None
-    start_date: Annotated[datetime | None, Field()] = None
+    start_date: Annotated[AwareDatetime | None, Field()] = None
     end_date: Annotated[
-        datetime | None,
+        AwareDatetime | None,
         Field(
             description=(
                 "New end date. Must be after the start date and at least "

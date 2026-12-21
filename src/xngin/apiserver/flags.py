@@ -5,7 +5,7 @@ import os
 
 
 def is_dev_environment():
-    return os.environ.get("ENVIRONMENT", "") in {"dev", ""}
+    return os.environ.get("ENVIRONMENT", "") == "dev"
 
 
 def is_railway() -> bool:
@@ -23,7 +23,6 @@ def truthy_env(env_var: str):
 
 
 # Flags configuring OIDC. These are raw values; routers/auth/oidc_settings.py parses and validates them.
-AIRPLANE_MODE = truthy_env("AIRPLANE_MODE")
 ENV_XNGIN_OIDC_ISSUER = "XNGIN_OIDC_ISSUER"
 OIDC_ISSUER = os.environ.get(ENV_XNGIN_OIDC_ISSUER, "")
 ENV_XNGIN_OIDC_CLIENT_ID = "XNGIN_OIDC_CLIENT_ID"
@@ -86,8 +85,16 @@ DATABASE_URL = os.environ.get("DATABASE_URL")
 XNGIN_PUBLIC_PROTOCOL = os.environ.get("XNGIN_PUBLIC_PROTOCOL", "https")
 
 # XNGIN_PUBLIC_HOSTNAME defines the base hostname (and optional port) we use when constructing URLs to send to
-# external systems (such as via outbound webhooks or in generated API examples).
-XNGIN_PUBLIC_HOSTNAME = os.environ.get("XNGIN_PUBLIC_HOSTNAME", "example.com")
+# external systems (such as via outbound webhooks or in generated API examples). Required outside dev
+# environments; see startup_checks.py.
+ENV_XNGIN_PUBLIC_HOSTNAME = "XNGIN_PUBLIC_HOSTNAME"
+
+
+def default_public_hostname() -> str:
+    return "example.com" if is_dev_environment() else ""
+
+
+XNGIN_PUBLIC_HOSTNAME = os.environ.get(ENV_XNGIN_PUBLIC_HOSTNAME, default_public_hostname())
 
 # XNGIN_PRODUCT_HOMEPAGE defines the homepage of the product.
 XNGIN_PRODUCT_HOMEPAGE = os.environ.get("XNGIN_PRODUCT_HOMEPAGE", "https://example.com")
@@ -109,7 +116,7 @@ LOG_SQL_DWH = truthy_env("LOG_SQL_DWH")
 FORWARDED_ALLOW_IPS = os.environ.get("FORWARDED_ALLOW_IPS", "")
 
 # CORS_ALLOWED_ORIGINS: comma-separated list of frontends permitted by the CORS policy.
-# In dev mode (ENVIRONMENT unset or "dev"), defaults to ["*"] for convenience.
+# In dev mode (ENVIRONMENT=dev), defaults to ["*"] for convenience.
 # In all other environments this must be set explicitly; the server will refuse to start without it.
 # Example: CORS_ALLOWED_ORIGINS=https://app.example.com,https://staging.example.com
 _cors_env = os.environ.get("CORS_ALLOWED_ORIGINS", "")

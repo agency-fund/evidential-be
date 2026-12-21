@@ -329,6 +329,7 @@ def create_experiment_impl(
                         filters=eligibility_filters,
                         desired_n_clusters=desired_n_clusters,
                         cluster_key=cluster_key,
+                        random_state=random_state,
                     )
                 else:
                     assert desired_n is not None  # covered by CreateExperimentRequest validation
@@ -1305,7 +1306,7 @@ def update_bandit_arms_impl(
         select(tables.Arm)
         .where(tables.Arm.experiment_id == experiment.id)
         .order_by(tables.Arm.id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     ).all()
 

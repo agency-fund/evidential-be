@@ -106,15 +106,15 @@ from xngin.apiserver.testing.testing_dwh_def import TESTING_DWH_TABLE_NAME
 from xngin.apiserver.testing.wide_dwh_def import WIDE_DWH_TABLE_NAME
 
 SAMPLE_GCLOUD_SERVICE_ACCOUNT = {
-    "auth_provider_x509_cert_url": "",
-    "auth_uri": "",
+    "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
     "client_email": "",
     "client_id": "",
-    "client_x509_cert_url": "",
+    "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/sa",
     "private_key": "",
     "private_key_id": "",
     "project_id": "",
-    "token_uri": "",
+    "token_uri": "https://oauth2.googleapis.com/token",
     "type": "service_account",
     "universe_domain": "googleapis.com",
 }
@@ -381,10 +381,6 @@ def fixture_testing_bandit_experiment(
     )
 
 
-@pytest.mark.skipif(
-    flags.AIRPLANE_MODE,
-    reason="This test will fail in airplane mode because airplane mode treats all Admin API calls as authenticated.",
-)
 def test_list_orgs_unauthenticated(client):
     response = client.get("/v1/m/organizations")
     assert response.status_code == 403, response.content
@@ -424,10 +420,6 @@ def test_create_and_get_organization(aclient: AdminAPIClient):
         aclient.inspect_table_in_datasource(datasource_id=nodwh_summary.id, table_name="notable")
 
 
-@pytest.mark.skipif(
-    flags.AIRPLANE_MODE,
-    reason="This test will fail in airplane mode because airplane mode treats all Admin API calls as authenticated.",
-)
 def test_list_orgs_unprivileged(aclient_unpriv: AdminAPIClient):
     response = aclient_unpriv.list_organizations()
     assert response.data.items == []
@@ -1302,7 +1294,7 @@ def test_delete_experiment_scopes_resource_to_datasource(
     assert response.config.experiment_id == victim_experiment_id
 
 
-def test_abandon_experiment(use_deterministic_random, testing_datasource, aclient: AdminAPIClient):
+def test_abandon_experiment(use_deterministic_participants, testing_datasource, aclient: AdminAPIClient):
     datasource_id = testing_datasource.datasource_id
     design_spec = PreassignedFrequentistExperimentSpec(
         experiment_type=ExperimentsType.FREQ_PREASSIGNED,
@@ -1689,7 +1681,7 @@ def test_create_experiment_with_primary_key_as_strata_fails(testing_datasource, 
 
 def test_create_and_get_freq_preassigned_experiment(
     testing_datasource,
-    use_deterministic_random,
+    use_deterministic_participants,
     aclient: AdminAPIClient,
     eclient: ExperimentsAPIClient,
 ):
@@ -1783,7 +1775,7 @@ def test_create_and_get_freq_preassigned_experiment(
 
 
 def test_create_freq_preassigned_experiment_fields_use_roundtrip(
-    use_deterministic_random,
+    use_deterministic_participants,
     testing_datasource,
     aclient: AdminAPIClient,
 ):
@@ -2339,7 +2331,7 @@ def test_update_experiment_url_null_when_empty(testing_experiment, aclient: Admi
 
 
 def test_update_experiment_invalid(
-    use_deterministic_random, testing_datasource, testing_experiment, aclient: AdminAPIClient
+    use_deterministic_participants, testing_datasource, testing_experiment, aclient: AdminAPIClient
 ):
     """Test experiment update validation checks."""
     datasource_id = testing_experiment.datasource_id
@@ -2372,6 +2364,52 @@ def test_update_experiment_invalid(
             experiment_id=assigned_experiment_id,
             body=UpdateExperimentRequest(name="updated"),
         )
+
+
+def test_update_experiment_rejects_a_date_without_a_utc_offset(testing_experiment, aclient: AdminAPIClient):
+    for field in ("start_date", "end_date"):
+        response = aclient.client.patch(
+            f"/v1/m/datasources/{testing_experiment.datasource_id}/experiments/{testing_experiment.id}",
+            json={field: "2099-01-01T00:00:00"},
+        )
+
+        assert response.status_code == 422, response.content
+        assert [(error["type"], error["loc"]) for error in response.json()["detail"]] == [
+            ("timezone_aware", ["body", field])
+        ]
+
+    response = aclient.client.patch(
+        f"/v1/m/datasources/{testing_experiment.datasource_id}/experiments/{testing_experiment.id}",
+        json={"end_date": "2099-01-01T00:00:00-05:00"},
+    )
+    assert response.status_code == 204, response.content
+    updated = aclient.get_experiment_for_ui(
+        datasource_id=testing_experiment.datasource_id, experiment_id=testing_experiment.id
+    ).data
+    assert updated.config.design_spec.end_date == datetime(2099, 1, 1, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("start_date", "end_date", "rejected"),
+    [
+        ("2024-01-01T00:00:00", "2099-01-01T00:00:00Z", ["start_date"]),
+        ("2024-01-01T00:00:00Z", "2099-01-01T00:00:00", ["end_date"]),
+        ("2024-01-01T00:00:00", "2099-01-01T00:00:00", ["start_date", "end_date"]),
+    ],
+)
+def test_create_experiment_rejects_a_date_without_a_utc_offset(
+    testing_datasource, aclient: AdminAPIClient, start_date, end_date, rejected
+):
+    body = make_create_preassigned_experiment_request(desired_n=10).model_dump(mode="json")
+    body["design_spec"]["start_date"] = start_date
+    body["design_spec"]["end_date"] = end_date
+
+    response = aclient.client.post(f"/v1/m/datasources/{testing_datasource.datasource_id}/experiments", json=body)
+
+    assert response.status_code == 422, response.content
+    assert [(error["type"], error["loc"][-1]) for error in response.json()["detail"]] == [
+        ("timezone_aware", field) for field in rejected
+    ]
 
 
 def test_update_experiment_end_date_keeps_preassigned_experiment_stopped(testing_experiment, aclient: AdminAPIClient):
@@ -2453,14 +2491,16 @@ def test_update_bandit_arms_for_ui_rejects_frequentist_experiments(testing_exper
         )
 
 
-def test_update_arm_invalid(use_deterministic_random, testing_datasource, testing_experiment, aclient: AdminAPIClient):
+def test_update_arm_invalid(
+    use_deterministic_participants, testing_datasource, testing_experiment, aclient: AdminAPIClient
+):
     """Test arm update validation checks.
 
     The 10-participant experiment created below is sampled with SQL random(). Some samples leave a
     stratum with no variation, and the balance check's F-test then warns about a rank-deficient
     constraint covariance, which fails the test.
 
-    Deterministic sampling makes the draw repeatable, hence use of use_deterministic_random fixture.
+    Deterministic sampling makes the draw repeatable, hence use of use_deterministic_participants fixture.
     """
     datasource_id = testing_experiment.datasource_id
     experiment_id = testing_experiment.id
@@ -2492,7 +2532,7 @@ def test_update_arm_invalid(use_deterministic_random, testing_datasource, testin
         )
 
 
-def test_freq_experiments_analyze(use_deterministic_random, testing_experiment, aclient: AdminAPIClient):
+def test_freq_experiments_analyze(use_deterministic_participants, testing_experiment, aclient: AdminAPIClient):
     datasource_id = testing_experiment.datasource_id
     experiment_id = testing_experiment.id
 
@@ -2923,7 +2963,7 @@ def test_admin_experiment_state_setting(
     expected_status,
     expected_detail,
     aclient: AdminAPIClient,
-    use_deterministic_random,
+    use_deterministic_participants,
 ):
     datasource_id = testing_datasource.datasource_id
 

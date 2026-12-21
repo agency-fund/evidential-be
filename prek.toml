@@ -39,7 +39,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
-rev = "38bfb07c0c64c304f47eb52090f8288150c77730"  # frozen: v0.17.1
+rev = "38633d9dcfcefeec97cfd6ca7d3466f08dd696d4"  # frozen: v0.17.7
 hooks = [
   {
     id = "ruff-check",
