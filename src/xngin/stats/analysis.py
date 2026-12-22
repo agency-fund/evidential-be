@@ -4,7 +4,6 @@ import math
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
-from patsy.eval import EvalFactor
 
 from xngin.apiserver.dwh.analysis_types import ParticipantOutcome
 from xngin.apiserver.dwh.field_aliases import FieldAliases
@@ -118,8 +117,9 @@ def analyze_experiment(
         if sum(nan_counts_df[metric_col]) == len(merged_df):
             continue
 
+        baseline_resolved_id = merged_df[arm_col].cat.categories[0] if baseline_arm_id is None else baseline_arm_id
         observed_mask = merged_df[metric_col].notna()
-        clusters = None if cluster_col is None else merged_df.loc[observed_mask, cluster_col]
+        observed_clusters = None if cluster_col is None else merged_df.loc[observed_mask, cluster_col]
         # Drop arms left without any values: the model would otherwise keep an empty arm as a level and report
         # fabricated results for it.
         model_df = pd.DataFrame(
@@ -129,28 +129,26 @@ def analyze_experiment(
             },
             copy=False,
         )
-        # If the baseline has no values, the other arms can't be compared to it, so only their own means are reported.
-        baseline = merged_df[arm_col].cat.categories[0] if baseline_arm_id is None else baseline_arm_id
-        has_baseline_values = baseline in model_df[MODEL_ARM_COL].cat.categories
 
-        estimable_arms_mask = _arms_with_estimable_variance(model_df[MODEL_ARM_COL], clusters)
+        estimable_arms_mask = _arms_with_estimable_variance(model_df[MODEL_ARM_COL], observed_clusters)
         if not estimable_arms_mask.any():
-            # No arm has an estimable variance; skip the regression and report point estimates only.
+            # No remaining arm has an estimable variance; skip the regression and report point estimates only.
             means = model_df.groupby(MODEL_ARM_COL, observed=True)[MODEL_OUTCOME_COL].mean()
+            baseline_mean = float(means.get(baseline_resolved_id, math.nan))
             for arm_id in means.index:
                 arm_analyses[arm_id] = _point_estimate_only(
                     mean=float(means[arm_id]),
-                    baseline_mean=None if arm_id == baseline else float(means.get(baseline, math.nan)),
+                    baseline_mean=None if arm_id == baseline_resolved_id else baseline_mean,
                     num_missing_values=nan_counts_df.loc[arm_id, metric_col],
                 )
             continue
 
         # Disjoint arm indicators avoid covariance cancellation for zero-variance arm means.
         model = smf.ols(MODEL_FORMULA, data=model_df).fit(
-            cov_type="HC1" if clusters is None else "cluster",
-            cov_kwds=None if clusters is None else {"groups": clusters},
+            cov_type="HC1" if observed_clusters is None else "cluster",
+            cov_kwds=None if observed_clusters is None else {"groups": observed_clusters},
         )
-        arm_ids = model.model.data.design_info.factor_infos[EvalFactor(MODEL_ARM_COL)].categories
+        arm_ids = model_df[MODEL_ARM_COL].cat.categories
 
         # Preserve the baseline mean and treatment-minus-baseline coefficient convention.
         contrasts = np.eye(len(arm_ids))
@@ -167,9 +165,11 @@ def analyze_experiment(
         confidence_intervals = comparisons.conf_int(alpha=alpha)
         mean_confidence_intervals = model.conf_int(alpha=alpha)
 
+        # If the baseline has no values, the other arms can't be compared to it, so only their own means are reported.
+        has_baseline_values = baseline_resolved_id in arm_ids
         for i, arm_id in enumerate(arm_ids):
             result = ArmAnalysisResult(
-                is_baseline=arm_id == baseline,
+                is_baseline=arm_id == baseline_resolved_id,
                 estimate=float(comparisons.effect[i]),
                 p_value=float(p_values[i]),
                 t_stat=float(t_stats[i]),
@@ -224,7 +224,7 @@ def _merge_outcomes(
 
 
 def _arms_with_estimable_variance(arms: pd.Series, clusters: pd.Series | None) -> np.ndarray:
-    """Returns a boolean mask of which arms, in model order, have a variance that can be estimated.
+    """Returns a boolean mask of which arms, in arms.cat.categories order, have a variance that can be estimated.
 
     Robust variances are built from deviations around each arm's mean. A single observation (or a
     single cluster with cluster-robust variances) has none, so its arm's variance is exactly zero.
@@ -235,9 +235,9 @@ def _arms_with_estimable_variance(arms: pd.Series, clusters: pd.Series | None) -
     - cluster-robust scales by (G/(G-1))*((n-1)/(n-k)) (degenerate when G == 1 or n == k)
     """
     sizes = (
-        arms.groupby(arms, observed=True).size()
+        arms.groupby(arms, observed=True, sort=True).size()
         if clusters is None
-        else clusters.groupby(arms, observed=True).nunique()
+        else clusters.groupby(arms, observed=True, sort=True).nunique()
     )
     return sizes.to_numpy() >= 2
 
