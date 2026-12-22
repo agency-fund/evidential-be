@@ -130,8 +130,8 @@ def analyze_experiment(
             copy=False,
         )
 
-        estimable_arms_mask = _arms_with_estimable_variance(model_df[MODEL_ARM_COL], observed_clusters)
-        if not estimable_arms_mask.any():
+        estimable_arms = _arms_with_estimable_variance(model_df[MODEL_ARM_COL], observed_clusters)
+        if not estimable_arms:
             # No remaining arm has an estimable variance; skip the regression and report point estimates only.
             means = model_df.groupby(MODEL_ARM_COL, observed=True)[MODEL_OUTCOME_COL].mean()
             baseline_mean = float(means.get(baseline_resolved_id, math.nan))
@@ -183,9 +183,9 @@ def analyze_experiment(
             )
             # Robust variances would report an arm without a variance of its own as exact, so it keeps its point
             # estimates without inference, as does every comparison against such a baseline.
-            if not estimable_arms_mask[i]:
+            if arm_id not in estimable_arms:
                 result.mean_ci_lower = result.mean_ci_upper = math.nan
-            if not (has_baseline_values and estimable_arms_mask[i] and estimable_arms_mask[0]):
+            if arm_id not in estimable_arms or baseline_resolved_id not in estimable_arms:
                 result.p_value = result.t_stat = math.nan
                 result.std_error = result.ci_lower = result.ci_upper = math.nan
             if not has_baseline_values:
@@ -223,8 +223,8 @@ def _merge_outcomes(
     return merged_df
 
 
-def _arms_with_estimable_variance(arms: pd.Series, clusters: pd.Series | None) -> np.ndarray:
-    """Returns a boolean mask of which arms, in arms.cat.categories order, have a variance that can be estimated.
+def _arms_with_estimable_variance(arms: pd.Series, clusters: pd.Series | None) -> set[str]:
+    """Returns the arm IDs whose variance can be estimated.
 
     Robust variances are built from deviations around each arm's mean. A single observation (or a
     single cluster with cluster-robust variances) has none, so its arm's variance is exactly zero.
@@ -235,11 +235,11 @@ def _arms_with_estimable_variance(arms: pd.Series, clusters: pd.Series | None) -
     - cluster-robust scales by (G/(G-1))*((n-1)/(n-k)) (degenerate when G == 1 or n == k)
     """
     sizes = (
-        arms.groupby(arms, observed=True, sort=True).size()
+        arms.groupby(arms, observed=True).size()
         if clusters is None
-        else clusters.groupby(arms, observed=True, sort=True).nunique()
+        else clusters.groupby(arms, observed=True).nunique()
     )
-    return sizes.to_numpy() >= 2
+    return set(sizes.index[sizes >= 2])
 
 
 def _point_estimate_only(*, mean: float, baseline_mean: float | None, num_missing_values: int) -> ArmAnalysisResult:
