@@ -688,32 +688,15 @@ class DwhSession:
             outcome_shifts,
         )
 
-    def _get_field_data_type_blocking(self, table_name: str, field_name: str) -> DataType:
-        sa_table = self._inspect_table_blocking(table_name)
-        return DataType.match(queries.find_field(sa_table, field_name).type)
-
-    def get_field_data_type(self, table_name: str, field_name: str) -> DataType:
-        """Inspect a table and return the data type of one of its fields.
-
-        Args:
-            table_name: Name of the table. Only unqualified table names are supported.
-            field_name: Name of the field.
-
-        Raises:
-            CannotFindTableError: If the table does not exist.
-            DwhColumnNotFoundError: If the table has no such field.
-        """
-        return self._on_worker("inspecting a table", self._get_field_data_type_blocking, table_name, field_name)
-
     def _summarize_field_blocking(
         self, table_name: str, field_name: str, max_exemplars: int, max_distinct: int, max_bytes_billed: int
-    ) -> FieldSummary:
+    ) -> tuple[DataType, FieldSummary]:
         sa_table = self._inspect_table_blocking(table_name)
         column = queries.find_field(sa_table, field_name)
         data_type = DataType.match(column.type)
-        if data_type not in queries.EXEMPLAR_DATA_TYPES | queries.EXTENT_DATA_TYPES:
-            return NoSummary(kind="none", reason=NoSummaryReason.UNSUPPORTED_TYPE)
-        return queries.summarize_field(
+        if data_type not in queries.SUMMARIZED_DATA_TYPES:
+            return data_type, NoSummary(reason=NoSummaryReason.UNSUPPORTED_TYPE)
+        summary = queries.summarize_field(
             self._session,
             column,
             data_type,
@@ -721,6 +704,7 @@ class DwhSession:
             max_distinct=max_distinct,
             query_options=lambda: self._limit_next_query_blocking(max_bytes_billed),
         )
+        return data_type, summary
 
     def _limit_next_query_blocking(self, max_bytes_billed: int) -> dict[str, Any]:
         """Has the warehouse cancel the next query when this block's deadline passes, and returns its execution options.
@@ -742,7 +726,7 @@ class DwhSession:
 
     def summarize_field(
         self, table_name: str, field_name: str, *, max_exemplars: int, max_distinct: int, max_bytes_billed: int
-    ) -> FieldSummary:
+    ) -> tuple[DataType, FieldSummary]:
         """Summarize the values of a field, as hints for building filters. See queries.summarize_field.
 
         Fields whose data type has no summary return unsupported_type without querying. On BigQuery, Postgres, and
@@ -754,6 +738,9 @@ class DwhSession:
             max_exemplars: The most string values to return.
             max_distinct: String fields with more distinct values than this return no values.
             max_bytes_billed: BigQuery refuses, without billing, any query that would scan more bytes than this.
+
+        Returns:
+            The field's data type and its summary.
 
         Raises:
             CannotFindTableError: If the table does not exist.

@@ -1,7 +1,7 @@
 """Tests for queries.py."""
 
 import pytest
-from sqlalchemy import Table, event, text
+from sqlalchemy import Boolean, Column, MetaData, Table, event, insert, text
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,7 @@ from xngin.apiserver.dwh.dwh_session import DwhSession
 from xngin.apiserver.dwh.queries import find_field, get_raw_metric_stats, summarize_field
 from xngin.apiserver.exceptions_common import DwhColumnNotFoundError, DwhConfigurationError, LateValidationError
 from xngin.apiserver.routers.admin.admin_api_types import (
+    BooleanSummary,
     ExemplarsSummary,
     ExtentSummary,
     FieldSummary,
@@ -231,7 +232,6 @@ def summarize(
 def test_summarize_string_field_returns_most_frequent_values_without_null(queries_dwh_session, field_summary_tables):
     summary = summarize(queries_dwh_session, field_summary_tables.table, "str_col")
     assert summary == ExemplarsSummary(
-        kind="exemplars",
         values=[
             FieldValueCount(value="b", count=2),
             FieldValueCount(value="a", count=1),
@@ -245,7 +245,6 @@ def test_summarize_string_field_returns_most_frequent_values_without_null(querie
 def test_summarize_string_field_truncates_to_max_exemplars(queries_dwh_session, field_summary_tables):
     summary = summarize(queries_dwh_session, field_summary_tables.table, "str_col", max_exemplars=2)
     assert summary == ExemplarsSummary(
-        kind="exemplars",
         values=[FieldValueCount(value="b", count=2), FieldValueCount(value="a", count=1)],
         truncated=True,
         approx_distinct=3,
@@ -260,34 +259,32 @@ def test_summarize_string_field_at_max_distinct_returns_values(queries_dwh_sessi
 
 def test_summarize_string_field_above_max_distinct_is_high_cardinality(queries_dwh_session, field_summary_tables):
     summary = summarize(queries_dwh_session, field_summary_tables.table, "str_col", max_distinct=2)
-    assert summary == NoSummary(kind="none", reason=NoSummaryReason.HIGH_CARDINALITY)
+    assert summary == NoSummary(reason=NoSummaryReason.HIGH_CARDINALITY)
 
 
 def test_summarize_all_null_string_field_returns_no_values(queries_dwh_session, field_summary_tables):
     summary = summarize(queries_dwh_session, field_summary_tables.table, "all_null_str_col")
-    assert summary == ExemplarsSummary(kind="exemplars", values=[], truncated=False, approx_distinct=0)
+    assert summary == ExemplarsSummary(values=[], truncated=False, approx_distinct=0)
 
 
 @pytest.mark.parametrize(
     ("field_name", "expected"),
     [
-        pytest.param("int_col", ExtentSummary(kind="extent", min=-3, max=10, null_count=1), id="integer"),
-        pytest.param("double_col", ExtentSummary(kind="extent", min=-2.5, max=1.5, null_count=1), id="double"),
-        pytest.param("numeric_col", ExtentSummary(kind="extent", min=-1.0, max=10.25, null_count=1), id="numeric"),
+        pytest.param("int_col", ExtentSummary(min=-3, max=10, null_count=1), id="integer"),
+        pytest.param("double_col", ExtentSummary(min=-2.5, max=1.5, null_count=1), id="double"),
+        pytest.param("numeric_col", ExtentSummary(min=-1.0, max=10.25, null_count=1), id="numeric"),
         pytest.param(
             "bigint_col",
-            ExtentSummary(kind="extent", min="-9007199254740995", max="9007199254740993", null_count=1),
+            ExtentSummary(min="-9007199254740995", max="9007199254740993", null_count=1),
             id="bigint_as_string",
         ),
-        pytest.param(
-            "date_col", ExtentSummary(kind="extent", min="2024-01-01", max="2024-03-01", null_count=1), id="date"
-        ),
+        pytest.param("date_col", ExtentSummary(min="2024-01-01", max="2024-03-01", null_count=1), id="date"),
         pytest.param(
             "ts_col",
-            ExtentSummary(kind="extent", min="2023-12-31T23:59:59", max="2024-02-01T00:00:30", null_count=1),
+            ExtentSummary(min="2023-12-31T23:59:59", max="2024-02-01T00:00:30", null_count=1),
             id="timestamp",
         ),
-        pytest.param("all_null_int_col", ExtentSummary(kind="extent", min=None, max=None, null_count=5), id="all_null"),
+        pytest.param("all_null_int_col", ExtentSummary(min=None, max=None, null_count=5), id="all_null"),
     ],
 )
 def test_summarize_extent_field(queries_dwh_session, field_summary_tables, field_name, expected):
@@ -298,18 +295,49 @@ def test_summarize_extent_field(queries_dwh_session, field_summary_tables, field
     assert (type(summary.min), type(summary.max)) == (type(expected.min), type(expected.max))
 
 
-@pytest.mark.parametrize("field_name", ["str_col", "int_col", "bigint_col", "date_col", "ts_col"])
+def test_summarize_boolean_field_counts_values_in_one_query(
+    queries_dwh_engine, queries_dwh_session, field_summary_tables
+):
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(queries_dwh_engine, "before_cursor_execute", capture)
+    try:
+        summary = summarize(queries_dwh_session, field_summary_tables.table, "bool_col")
+    finally:
+        event.remove(queries_dwh_engine, "before_cursor_execute", capture)
+    assert summary == BooleanSummary(true_count=1, false_count=1, null_count=3)
+    assert len(statements) == 1
+
+
+def test_summarize_boolean_field_counts_missing_values_as_zero(queries_dwh_engine, queries_dwh_session):
+    all_null = Table("test_field_summary_all_null_bool", MetaData(), Column("x", Boolean))
+    all_null.drop(queries_dwh_engine, checkfirst=True)
+    all_null.create(queries_dwh_engine)
+    try:
+        with queries_dwh_engine.begin() as conn:
+            conn.execute(insert(all_null), [{"x": None}, {"x": None}])
+        summary = summarize(queries_dwh_session, all_null, "x")
+        queries_dwh_session.rollback()  # Releases the lock that would block dropping the table.
+    finally:
+        all_null.drop(queries_dwh_engine)
+    assert summary == BooleanSummary(true_count=0, false_count=0, null_count=2)
+
+
+@pytest.mark.parametrize("field_name", ["str_col", "int_col", "bigint_col", "date_col", "ts_col", "bool_col"])
 def test_summarize_field_of_empty_table_is_empty(queries_dwh_session, field_summary_tables, field_name):
     summary = summarize(queries_dwh_session, field_summary_tables.empty_table, field_name)
-    assert summary == NoSummary(kind="none", reason=NoSummaryReason.EMPTY)
+    assert summary == NoSummary(reason=NoSummaryReason.EMPTY)
 
 
-@pytest.mark.parametrize("field_name", ["uuid_col", "bool_col", "tstz_col"])
+@pytest.mark.parametrize("field_name", ["uuid_col", "tstz_col"])
 def test_summarize_field_of_unsupported_type(queries_dwh_session, field_summary_tables, field_name):
     if field_name not in field_summary_tables.table.columns:
         pytest.skip(f"{field_name} exists only on Postgres.")
     summary = summarize(queries_dwh_session, field_summary_tables.table, field_name)
-    assert summary == NoSummary(kind="none", reason=NoSummaryReason.UNSUPPORTED_TYPE)
+    assert summary == NoSummary(reason=NoSummaryReason.UNSUPPORTED_TYPE)
 
 
 def test_find_field_rejects_missing_field(field_summary_tables):

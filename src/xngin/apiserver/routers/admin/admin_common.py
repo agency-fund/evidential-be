@@ -48,9 +48,17 @@ def find_or_create_user_by_email(session: Session, email: str) -> tables.User:
 
 
 def create_datasource_impl(
-    session: Session, org: tables.Organization, name: str, config: RemoteDatabaseConfig
+    session: Session,
+    org: tables.Organization,
+    name: str,
+    config: RemoteDatabaseConfig,
+    *,
+    enable_field_summaries: bool | None = None,
 ) -> tables.Datasource:
+    """Adds a datasource to the session. When enable_field_summaries is None, the column's default is used."""
     datasource = tables.Datasource(id=tables.datasource_id_factory(), name=name, organization=org).set_config(config)
+    if enable_field_summaries is not None:
+        datasource.enable_field_summaries = enable_field_summaries
     session.add(datasource)
     return datasource
 

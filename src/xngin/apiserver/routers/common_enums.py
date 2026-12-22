@@ -179,12 +179,14 @@ class NoSummaryReason(enum.StrEnum):
     - unsupported_type: the field's data type has no summary.
     - timeout: computing the summary took too long.
     - empty: the table has no rows.
+    - disabled: the datasource has not enabled field summaries.
     """
 
     HIGH_CARDINALITY = "high_cardinality"
     UNSUPPORTED_TYPE = "unsupported_type"
     TIMEOUT = "timeout"
     EMPTY = "empty"
+    DISABLED = "disabled"
 
 
 class DataTypeStorageClass(enum.StrEnum):

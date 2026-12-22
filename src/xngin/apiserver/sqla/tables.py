@@ -413,6 +413,9 @@ class Datasource(Base):
     # Timestamp of the last update to `inspected_tables`
     table_list_updated: Mapped[datetime | None] = mapped_column()
 
+    # True when field values may be read from the data warehouse and stored in DatasourceFieldsInspected.
+    enable_field_summaries: Mapped[bool] = mapped_column(server_default=sqlalchemy.sql.false())
+
     created_at: Mapped[datetime] = mapped_column(server_default=sqlalchemy.sql.func.now())
     updated_at: Mapped[datetime] = mapped_column(
         server_default=sqlalchemy.sql.func.now(),
@@ -474,8 +477,8 @@ class DatasourceTablesInspected(Base):
 class DatasourceFieldsInspected(Base):
     """Stores the most recent summary of the values of a field in a datasource table.
 
-    Summaries listing string values are never stored, because the values are customer data. Rows are deleted when the
-    datasource is updated, so a summary never outlives the connection settings it came from.
+    Summaries may list string values, which are customer data, so the response is encrypted at rest. Rows are deleted
+    when the datasource is updated, so a summary never outlives the connection settings it came from.
     """
 
     __tablename__ = "datasource_fields_inspected"
@@ -484,10 +487,13 @@ class DatasourceFieldsInspected(Base):
     table_name: Mapped[str] = mapped_column(primary_key=True)
     field_name: Mapped[str] = mapped_column(primary_key=True)
 
-    # Serialized InspectFieldResponse.
-    response: Mapped[dict] = mapped_column(postgresql.JSONB)
-    # Same as response["computed_at"]. A column so that freshness checks don't parse the response.
-    computed_at: Mapped[datetime] = mapped_column()
+    # InspectFieldResponse as JSON, encrypted with an AAD naming the datasource, table, and field.
+    encrypted_response: Mapped[str] = mapped_column()
+    # The DataType the field had when it was summarized. Null if the summary timed out, because the type may not have
+    # been read yet.
+    data_type: Mapped[str | None] = mapped_column()
+    # Timestamp of the last update to `encrypted_response`
+    response_last_updated: Mapped[datetime] = mapped_column()
     # The distinct-value cutoff the summary was computed with. A summary computed with another cutoff is recomputed.
     max_distinct: Mapped[int] = mapped_column()
 

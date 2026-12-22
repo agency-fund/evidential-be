@@ -3,6 +3,7 @@ This module defines the internal Evidential UI-facing Admin API endpoints.
 (See experiments_api.py for integrator-facing endpoints.)
 """
 
+import json
 import secrets
 from collections.abc import Iterable
 from contextlib import asynccontextmanager, contextmanager
@@ -77,7 +78,6 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     DomainSettingsSummary,
     Dsn,
     EventSummary,
-    ExemplarsSummary,
     FeedbackSummary,
     FieldMetadata,
     FieldSummary,
@@ -144,6 +144,7 @@ from xngin.apiserver.routers.common_api_types import (
     Relation,
 )
 from xngin.apiserver.routers.common_enums import (
+    DataType,
     ExperimentState,
     FeedbackTag,
     NoSummaryReason,
@@ -164,6 +165,7 @@ from xngin.apiserver.storage.storage_format_converters import ExperimentStorageC
 from xngin.apiserver.worker.tq.task_payload_types import WEBHOOK_OUTBOUND_TASK_TYPE
 from xngin.events.webhook_sent import WebhookSentEvent
 from xngin.stats import check_power
+from xngin.xsecrets import secretservice
 
 GENERIC_SUCCESS = Response(status_code=status.HTTP_204_NO_CONTENT)
 RESPONSE_CACHE_MAX_AGE_SECONDS = timedelta(minutes=15).seconds
@@ -218,8 +220,8 @@ DWH_ERROR_RESPONSES: dict[str | int, dict[str, Any]] = {
 }
 
 
-def cache_is_fresh(updated: datetime | None):
-    return updated is not None and datetime.now(UTC) - updated < timedelta(minutes=5)
+def cache_is_fresh(updated: datetime | None, ttl: timedelta = timedelta(minutes=5)) -> bool:
+    return updated is not None and datetime.now(UTC) - updated < ttl
 
 
 def ensure_not_last_privileged_user(session: Session, exclude_user_id: str) -> None:
@@ -1390,7 +1392,9 @@ def create_datasource(
         with DwhSession.open(config.dwh) as dwh:
             dwh.connectivity_check()
 
-    datasource = admin_common.create_datasource_impl(session, org, body.name, config)
+    datasource = admin_common.create_datasource_impl(
+        session, org, body.name, config, enable_field_summaries=body.enable_field_summaries
+    )
     session.commit()
 
     return CreateDatasourceResponse(id=datasource.id)
@@ -1407,6 +1411,8 @@ def update_datasource(
         adeps.raise_unless_privileged(user)
     if body.name is not None:
         datasource.name = body.name
+    if body.enable_field_summaries is not None:
+        datasource.enable_field_summaries = body.enable_field_summaries
     if body.dsn is not None:
         raise_unless_safe_hostname(body.dsn)
         cfg = datasource.get_config()
@@ -1450,6 +1456,7 @@ def get_datasource(
         dsn=admin_api_converters.settings_dwh_to_api_dsn(config.dwh),
         organization_id=datasource.organization_id,
         organization_name=datasource.organization.name,
+        enable_field_summaries=datasource.enable_field_summaries,
     )
 
 
@@ -1543,29 +1550,82 @@ def invalidate_inspect_field_cache(session: Session, datasource_id: str) -> None
     )
 
 
+def field_summary_aad(datasource_id: str, table_name: str, field_name: str) -> str:
+    """Returns the encryption context that binds a stored summary to its field.
+
+    JSON keeps the encoding unambiguous: table and field names are arbitrary, so joining them with a delimiter could
+    give two fields the same context.
+    """
+    return json.dumps(["field_summary", datasource_id, table_name, field_name], separators=(",", ":"))
+
+
 def get_cached_field_summary(
-    session: Session, datasource_id: str, table_name: str, field_name: str
+    session: Session, datasource_id: str, table_name: str, field_name: str, *, refresh: bool
 ) -> InspectFieldResponse | None:
-    """Returns the stored summary of a field, or None if it is missing, expired, or computed with another cutoff."""
+    """Returns the stored summary of a field, or None if it is missing, expired, unreadable, or has another cutoff.
+
+    When refresh is true, a summary expires after INSPECT_FIELD_MIN_REFRESH_SECS at the latest.
+    """
     cached = session.get(tables.DatasourceFieldsInspected, (datasource_id, table_name, field_name))
     if cached is None or cached.max_distinct != flags.INSPECT_FIELD_MAX_DISTINCT:
         return None
     try:
-        response = InspectFieldResponse.model_validate(cached.response)
+        response_json = secretservice.get_symmetric().decrypt(
+            cached.encrypted_response, field_summary_aad(datasource_id, table_name, field_name)
+        )
+    except Exception as exc:
+        # Each encryption backend raises its own errors, such as for a retired key or an unreachable KMS. The summary
+        # can be recomputed, so none of them should fail the request.
+        logger.warning(f"Recomputing a field summary that could not be decrypted: {exc!r}")
+        return None
+    try:
+        response = InspectFieldResponse.model_validate_json(response_json)
     except ValidationError:
         # Stored by a release whose response schema differed.
         return None
     timed_out = isinstance(response.summary, NoSummary) and response.summary.reason == NoSummaryReason.TIMEOUT
     ttl = flags.INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS if timed_out else flags.INSPECT_FIELD_CACHE_TTL_SECS
-    if datetime.now(UTC) - cached.computed_at >= timedelta(seconds=ttl):
-        return None
-    return response
+    if refresh:
+        ttl = min(ttl, flags.INSPECT_FIELD_MIN_REFRESH_SECS)
+    return response if cache_is_fresh(cached.response_last_updated, timedelta(seconds=ttl)) else None
+
+
+def store_field_summary(
+    session: Session,
+    datasource_id: str,
+    table_name: str,
+    field_name: str,
+    *,
+    response: InspectFieldResponse,
+    data_type: DataType | None,
+    max_distinct: int,
+) -> None:
+    """Encrypts and stores the summary of a field, replacing any earlier one. Does not commit."""
+    try:
+        encrypted_response = secretservice.get_symmetric().encrypt(
+            response.model_dump_json(), field_summary_aad(datasource_id, table_name, field_name)
+        )
+    except Exception as exc:
+        # The caller already has the summary, so failing to cache it should not fail the request.
+        logger.warning(f"Not storing a field summary that could not be encrypted: {exc!r}")
+        return
+    values = {
+        "encrypted_response": encrypted_response,
+        "data_type": data_type,
+        "response_last_updated": datetime.now(UTC),
+        "max_distinct": max_distinct,
+    }
+    session.execute(
+        pg_insert(tables.DatasourceFieldsInspected)
+        .values(datasource_id=datasource_id, table_name=table_name, field_name=field_name, **values)
+        .on_conflict_do_update(index_elements=["datasource_id", "table_name", "field_name"], set_=values)
+    )
 
 
 def invalidate_changed_field_summaries(
     session: Session, datasource_id: str, table_name: str, fields: Iterable[FieldMetadata]
 ) -> None:
-    """Deletes the stored field summaries of a table whose field is gone or has a different data type."""
+    """Deletes the stored field summaries of a table whose field is gone or has a different or unknown data type."""
     data_types = {field.field_name: field.data_type for field in fields}
     rows = session.scalars(
         select(tables.DatasourceFieldsInspected).where(
@@ -1574,7 +1634,7 @@ def invalidate_changed_field_summaries(
         )
     )
     for row in rows:
-        if data_types.get(row.field_name) != row.response.get("data_type"):
+        if row.data_type is None or data_types.get(row.field_name) != row.data_type:
             session.delete(row)
 
 
@@ -1587,20 +1647,32 @@ def inspect_field_in_datasource(
     table_name: str,
     field_name: str,
     session: Annotated[Session, Depends(xngin_sync_db_session)],
-    refresh: Annotated[bool, Query(description="Recompute the summary instead of returning the stored one.")] = False,
+    refresh: Annotated[
+        bool,
+        Query(
+            description="Recompute the summary instead of returning the stored one, unless it was just computed (by "
+            "default, less than a minute ago)."
+        ),
+    ] = False,
 ) -> InspectFieldResponse:
     """Summarizes the values of one field in a table, as hints for building filters.
 
     The summary depends on the field's data type:
     - String fields: the most frequent non-null values, unless the field has too many distinct values.
     - Numeric, date, and timestamp fields: the smallest and largest values.
+    - Boolean fields: the number of true, false, and null values.
     - Other fields: no summary.
 
-    Summaries are stored and reused until they expire or the data source is updated, except string values, which are
-    never stored. A summary that takes too long to compute returns reason `timeout`, which is reused for a few minutes.
+    Summaries, including string values, are stored encrypted and reused until they expire or the data source is updated.
+    A summary that takes too long to compute returns reason `timeout`, which is reused for a few minutes.
+
+    When the data source has not enabled field summaries, returns reason `disabled` without querying it.
     """
+    if not datasource.enable_field_summaries:
+        return InspectFieldResponse(summary=NoSummary(reason=NoSummaryReason.DISABLED))
+
     datasource_id = datasource.id
-    if not refresh and (cached := get_cached_field_summary(session, datasource_id, table_name, field_name)):
+    if cached := get_cached_field_summary(session, datasource_id, table_name, field_name, refresh=refresh):
         return cached
 
     config = datasource.get_config()
@@ -1613,11 +1685,12 @@ def inspect_field_in_datasource(
     # End the transaction so that its connection returns to the pool during the warehouse work.
     session.commit()
 
-    # A timeout before the data type is known propagates as a DwhTimeoutError (424).
+    data_type: DataType | None
+    summary: FieldSummary
+    # A timeout while connecting propagates as a DwhTimeoutError (424).
     with DwhSession.open(config.dwh, timeout=flags.INSPECT_FIELD_TIMEOUT_SECS) as dwh:
-        data_type = dwh.get_field_data_type(table_name, field_name)
         try:
-            summary: FieldSummary = dwh.summarize_field(
+            data_type, summary = dwh.summarize_field(
                 table_name,
                 field_name,
                 max_exemplars=flags.INSPECT_FIELD_MAX_EXEMPLARS,
@@ -1625,33 +1698,19 @@ def inspect_field_in_datasource(
                 max_bytes_billed=flags.INSPECT_FIELD_MAX_BYTES_BILLED,
             )
         except DwhTimeoutError:
-            summary = NoSummary(kind="none", reason=NoSummaryReason.TIMEOUT)
-    response = InspectFieldResponse(
-        field_name=field_name, data_type=data_type, computed_at=datetime.now(UTC), summary=summary
-    )
+            data_type, summary = None, NoSummary(reason=NoSummaryReason.TIMEOUT)
+    response = InspectFieldResponse(summary=summary)
 
-    # String values are customer data, so they are not stored.
-    if not isinstance(summary, ExemplarsSummary):
-        session.execute(
-            pg_insert(tables.DatasourceFieldsInspected)
-            .values(
-                datasource_id=datasource_id,
-                table_name=table_name,
-                field_name=field_name,
-                response=response.model_dump(mode="json"),
-                computed_at=response.computed_at,
-                max_distinct=flags.INSPECT_FIELD_MAX_DISTINCT,
-            )
-            .on_conflict_do_update(
-                index_elements=["datasource_id", "table_name", "field_name"],
-                set_={
-                    "response": response.model_dump(mode="json"),
-                    "computed_at": response.computed_at,
-                    "max_distinct": flags.INSPECT_FIELD_MAX_DISTINCT,
-                },
-            )
-        )
-        session.commit()
+    store_field_summary(
+        session,
+        datasource_id,
+        table_name,
+        field_name,
+        response=response,
+        data_type=data_type,
+        max_distinct=flags.INSPECT_FIELD_MAX_DISTINCT,
+    )
+    session.commit()
 
     return response
 

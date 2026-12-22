@@ -32,6 +32,7 @@ from xngin.apiserver.dwh.field_aliases import FieldAliases
 from xngin.apiserver.dwh.query_constructors import create_query_filters
 from xngin.apiserver.exceptions_common import DwhColumnNotFoundError, LateValidationError
 from xngin.apiserver.routers.admin.admin_api_types import (
+    BooleanSummary,
     ExemplarsSummary,
     ExtentSummary,
     FieldSummary,
@@ -53,6 +54,7 @@ EXTENT_DATA_TYPES = frozenset({
     DataType.DATE,
     DataType.TIMESTAMP_WITHOUT_TIMEZONE,
 })
+SUMMARIZED_DATA_TYPES = EXEMPLAR_DATA_TYPES | EXTENT_DATA_TYPES | {DataType.BOOLEAN}
 
 
 def get_raw_metric_stats(
@@ -178,6 +180,7 @@ def summarize_field(
 
     - String fields: up to max_exemplars most frequent non-null values, or high_cardinality above max_distinct.
     - Numeric, date, and timestamp fields: min, max, and null count.
+    - Boolean fields: the number of true, false, and null values.
     - Other types: unsupported_type, without querying.
 
     A table with no rows returns empty. query_options is called before each query and returns its execution options.
@@ -190,7 +193,9 @@ def summarize_field(
         return _summarize_exemplars(execute, column, max_exemplars=max_exemplars, max_distinct=max_distinct)
     if data_type in EXTENT_DATA_TYPES:
         return _summarize_extent(execute, column, data_type)
-    return NoSummary(kind="none", reason=NoSummaryReason.UNSUPPORTED_TYPE)
+    if data_type == DataType.BOOLEAN:
+        return _summarize_boolean(execute, column)
+    return NoSummary(reason=NoSummaryReason.UNSUPPORTED_TYPE)
 
 
 def _summarize_exemplars(
@@ -202,10 +207,10 @@ def _summarize_exemplars(
     n_distinct = execute(select(func.count()).select_from(capped_distinct)).scalar_one()
     if n_distinct == 0:
         if execute(select(literal(1)).select_from(column.table).limit(1)).first() is None:
-            return NoSummary(kind="none", reason=NoSummaryReason.EMPTY)
-        return ExemplarsSummary(kind="exemplars", values=[], truncated=False, approx_distinct=0)
+            return NoSummary(reason=NoSummaryReason.EMPTY)
+        return ExemplarsSummary(values=[], truncated=False, approx_distinct=0)
     if n_distinct > max_distinct:
-        return NoSummary(kind="none", reason=NoSummaryReason.HIGH_CARDINALITY)
+        return NoSummary(reason=NoSummaryReason.HIGH_CARDINALITY)
 
     value_count = func.count().label("value_count")
     rows = execute(
@@ -216,9 +221,7 @@ def _summarize_exemplars(
         .limit(max_exemplars)
     ).all()
     values = [FieldValueCount(value=str(value), count=count) for value, count in rows]
-    return ExemplarsSummary(
-        kind="exemplars", values=values, truncated=n_distinct > len(values), approx_distinct=n_distinct
-    )
+    return ExemplarsSummary(values=values, truncated=n_distinct > len(values), approx_distinct=n_distinct)
 
 
 def _summarize_extent(execute: Callable[[Executable], Result], column: Column, data_type: DataType) -> FieldSummary:
@@ -226,12 +229,22 @@ def _summarize_extent(execute: Callable[[Executable], Result], column: Column, d
         select(func.count(), func.count(column), func.min(column), func.max(column))
     ).one()
     if n_rows == 0:
-        return NoSummary(kind="none", reason=NoSummaryReason.EMPTY)
+        return NoSummary(reason=NoSummaryReason.EMPTY)
     return ExtentSummary(
-        kind="extent",
         min=_extent_value(min_, data_type),
         max=_extent_value(max_, data_type),
         null_count=n_rows - n_values,
+    )
+
+
+def _summarize_boolean(execute: Callable[[Executable], Result], column: Column) -> FieldSummary:
+    counts: dict[bool | None, int] = {
+        value: count for value, count in execute(select(column, func.count()).group_by(column))
+    }
+    if not counts:
+        return NoSummary(reason=NoSummaryReason.EMPTY)
+    return BooleanSummary(
+        true_count=counts.get(True, 0), false_count=counts.get(False, 0), null_count=counts.get(None, 0)
     )
 
 
