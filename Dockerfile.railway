@@ -27,7 +27,7 @@ ENV PYTHONUNBUFFERED=1
 WORKDIR /code
 COPY --from=builder /code /code
 # Atlas is invoked via Railway's preDeployCommand, configured in railway.json.
-ADD --chmod=555 https://release.ariga.io/atlas/atlas-linux-amd64-latest ./atlas
+ADD --checksum=sha256:7c2e9e675cdde1618920100e36e3c7fa315079cbcd6e8cc4420bbeb8ea7a4252 --chmod=555 https://release.ariga.io/atlas/atlas-linux-amd64-v1.4.7 ./atlas
 COPY atlas.hcl .
 COPY ./migrations ./migrations
 COPY ./tools/migrations ./tools/migrations
