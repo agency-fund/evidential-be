@@ -489,8 +489,8 @@ class DatasourceFieldsInspected(Base):
 
     # InspectFieldResponse as JSON, encrypted with an AAD naming the datasource, table, and field.
     encrypted_response: Mapped[str] = mapped_column()
-    # The DataType the field had when it was summarized. Null if the summary timed out, because the type may not have
-    # been read yet.
+    # The DataType the field had when it was summarized. Null if the summary timed out or was too large to compute,
+    # because the type may not have been read yet.
     data_type: Mapped[str | None] = mapped_column()
     # Timestamp of the last update to `encrypted_response`
     response_last_updated: Mapped[datetime] = mapped_column()

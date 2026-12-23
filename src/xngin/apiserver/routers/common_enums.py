@@ -178,6 +178,7 @@ class NoSummaryReason(enum.StrEnum):
     - high_cardinality: the string field has too many distinct values to list.
     - unsupported_type: the field's data type has no summary.
     - timeout: computing the summary took too long.
+    - too_large: computing the summary would scan more data than allowed.
     - empty: the table has no rows.
     - disabled: the datasource has not enabled field summaries.
     """
@@ -185,6 +186,7 @@ class NoSummaryReason(enum.StrEnum):
     HIGH_CARDINALITY = "high_cardinality"
     UNSUPPORTED_TYPE = "unsupported_type"
     TIMEOUT = "timeout"
+    TOO_LARGE = "too_large"
     EMPTY = "empty"
     DISABLED = "disabled"
 

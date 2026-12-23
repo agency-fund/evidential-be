@@ -29,6 +29,7 @@ from xngin.apiserver.dwh.dwh_session import DwhSession
 from xngin.apiserver.exceptions_common import (
     CannotFindTableError,
     DwhAuthenticationError,
+    DwhBytesBilledLimitError,
     DwhConfigurationError,
     DwhConnectionError,
     DwhDatabaseDoesNotExistError,
@@ -406,6 +407,20 @@ def test_bigquery_forbidden_non_permission_reasons_pass_through(reason, message,
     assert result.hint is None
     assert result.hint_command is None
     assert result.table_name is None
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize(
+    "exception_type", [google.api_core.exceptions.InternalServerError, google.api_core.exceptions.BadRequest]
+)
+def test_bigquery_bytes_billed_limit(exception_type, wrapped):
+    """The client library raises a failed job with this reason as a 500, and a rejected request as a 400."""
+    message = "Query exceeded limit for bytes billed: 10737418240. 53687091200 or higher required."
+    exc = exception_type(message, errors=[{"reason": "bytesBilledLimitExceeded", "message": message}])
+    result = classify_dwh_error(_bq_wrapped(exc) if wrapped else exc, BQ_DSN)
+    assert isinstance(result, DwhBytesBilledLimitError)
+    assert result.code == DwhErrorCode.QUERY_FAILED
+    assert result.dwh_message == message
 
 
 def test_bigquery_forbidden_from_grpc_without_structured_errors():

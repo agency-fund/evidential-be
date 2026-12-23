@@ -160,3 +160,7 @@ class DwhQueryError(DwhError):
     """Raised when the data warehouse cannot complete a query for a reason that is not a bug in our SQL."""
 
     code = DwhErrorCode.QUERY_FAILED
+
+
+class DwhBytesBilledLimitError(DwhQueryError):
+    """Raised when BigQuery refuses a query that would scan more bytes than the maximum_bytes_billed we set on it."""

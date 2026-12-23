@@ -9,12 +9,27 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy
 from chafernet import Keyset
-from sqlalchemy import Column, Double, Engine, MetaData, Table, event, insert, select, text, update
+from sqlalchemy import (
+    Column,
+    Date,
+    DateTime,
+    Double,
+    Engine,
+    MetaData,
+    String,
+    Table,
+    event,
+    insert,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.orm import Session
 
 from xngin.apiserver import database
 from xngin.apiserver.dwh import queries
 from xngin.apiserver.dwh.dwh_session import DwhSession
+from xngin.apiserver.exceptions_common import DwhBytesBilledLimitError, DwhTimeoutError
 from xngin.apiserver.routers.admin.admin_api import field_summary_aad
 from xngin.apiserver.routers.admin.admin_api_types import (
     BooleanSummary,
@@ -629,3 +644,148 @@ def test_inspect_field_releases_app_database_transaction_during_warehouse_work(
     mocker.patch("xngin.apiserver.dwh.queries.summarize_field", count_idle_in_transaction)
     aclient.inspect_field_in_datasource(datasource_id=datasource_id, table_name=TABLE, field_name="int_col")
     assert idle_in_transaction == [0]
+
+
+def test_inspect_field_with_a_slash_in_its_name(aclient: AdminAPIClient, datasource_id, queries_dwh_engine):
+    table = Table("test_field_summary_slash", MetaData(), Column("Yes/No", String))
+    table.create(queries_dwh_engine)
+    try:
+        with queries_dwh_engine.begin() as conn:
+            conn.execute(insert(table), [{"Yes/No": "Yes"}])
+        for field_name in ("Yes/No", "Yes%2FNo"):
+            response = aclient.inspect_field_in_datasource(
+                datasource_id=datasource_id, table_name=table.name, field_name=field_name
+            ).data
+            assert response.summary == ExemplarsSummary(
+                values=[FieldValueCount(value="Yes", count=1)], truncated=False, approx_distinct=1
+            )
+    finally:
+        table.drop(queries_dwh_engine)
+
+
+def test_inspect_field_with_dates_python_cannot_represent_returns_null_bounds(
+    aclient: AdminAPIClient, datasource_id, queries_dwh_engine
+):
+    table = Table(
+        "test_field_summary_infinity",
+        MetaData(),
+        Column("valid_to", DateTime),
+        Column("born", Date),
+        Column("ordinary", Date),
+    )
+    table.create(queries_dwh_engine)
+    try:
+        with queries_dwh_engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"INSERT INTO {table.name} VALUES ('2024-01-01', '0044-03-15 BC', '2024-01-01'), "
+                    "('infinity', '2024-01-01', '9999-12-31')"
+                )
+            )
+        summaries = {
+            field_name: aclient.inspect_field_in_datasource(
+                datasource_id=datasource_id, table_name=table.name, field_name=field_name
+            ).data.summary
+            for field_name in ("valid_to", "born", "ordinary")
+        }
+    finally:
+        table.drop(queries_dwh_engine)
+    assert summaries == {
+        "valid_to": ExtentSummary(min="2024-01-01T00:00:00", max=None, null_count=0),
+        "born": ExtentSummary(min=None, max="2024-01-01", null_count=0),
+        "ordinary": ExtentSummary(min="2024-01-01", max="9999-12-31", null_count=0),
+    }
+
+
+@pytest.mark.parametrize("change", ["dsn", "disable", "delete"])
+def test_inspect_field_does_not_store_a_summary_when_the_datasource_changed_meanwhile(
+    aclient: AdminAPIClient, xngin_session: Session, datasource_id, mocker, change: str
+):
+    summarize = queries.summarize_field
+
+    def change_datasource_then_summarize(*args, **kwargs):
+        datasource = xngin_session.get_one(tables.Datasource, datasource_id)
+        match change:
+            case "dsn":
+                config = datasource.get_config()
+                assert isinstance(config.dwh, Dsn)
+                config.dwh = config.dwh.model_copy(update={"host": "other.example.com"})
+                datasource.set_config(config)
+            case "disable":
+                datasource.enable_field_summaries = False
+            case "delete":
+                xngin_session.delete(datasource)
+            case _:
+                pytest.fail(f"unexpected change: {change}")
+        xngin_session.commit()
+        return summarize(*args, **kwargs)
+
+    mocker.patch("xngin.apiserver.dwh.queries.summarize_field", change_datasource_then_summarize)
+    response = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="int_col"
+    ).data
+    assert isinstance(response.summary, ExtentSummary)
+    assert cached_rows(xngin_session, datasource_id) == []
+
+
+def test_inspect_field_timeout_while_connecting_is_an_error_and_is_not_stored(
+    aclient: AdminAPIClient, xngin_session: Session, datasource_id, mocker
+):
+    release = threading.Event()
+
+    def stall(*_args, **_kwargs):
+        release.wait()
+
+    # Stall the driver itself, which connects only once a connection is needed.
+    mocker.patch("psycopg.connect", side_effect=stall)
+    mocker.patch("psycopg.Connection.connect", side_effect=stall)
+    mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_TIMEOUT_SECS", 2)
+    try:
+        with expect_status_code(424, code_eq="dwh_timeout", message_contains="connecting"):
+            aclient.inspect_field_in_datasource(datasource_id=datasource_id, table_name=TABLE, field_name="int_col")
+    finally:
+        release.set()
+        mocker.stopall()
+    assert cached_rows(xngin_session, datasource_id) == []
+
+
+def test_inspect_field_timeout_keeps_an_earlier_summary_until_it_expires(
+    aclient: AdminAPIClient, xngin_session: Session, datasource_id, mocker
+):
+    first = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="int_col"
+    ).data
+    stored = cached_row(xngin_session, datasource_id)
+    mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_MIN_REFRESH_SECS", 0)
+    summarize = mocker.patch(
+        "xngin.apiserver.dwh.queries.summarize_field", side_effect=DwhTimeoutError("canceled by the warehouse")
+    )
+
+    refreshed = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="int_col", refresh=True
+    ).data
+    assert summarize.call_count == 1
+    assert refreshed == first
+    assert cached_row(xngin_session, datasource_id).response_last_updated == stored.response_last_updated
+
+    mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_CACHE_TTL_SECS", 0)
+    expired = aclient.inspect_field_in_datasource(
+        datasource_id=datasource_id, table_name=TABLE, field_name="int_col"
+    ).data
+    assert expired.summary == NoSummary(reason=NoSummaryReason.TIMEOUT)
+    assert cached_row(xngin_session, datasource_id).response_last_updated > stored.response_last_updated
+
+
+def test_inspect_field_over_the_scan_limit_returns_too_large_and_is_reused(
+    aclient: AdminAPIClient, xngin_session: Session, datasource_id, mocker
+):
+    summarize = mocker.patch(
+        "xngin.apiserver.dwh.queries.summarize_field", side_effect=DwhBytesBilledLimitError("too much data")
+    )
+    for _ in range(2):
+        response = aclient.inspect_field_in_datasource(
+            datasource_id=datasource_id, table_name=TABLE, field_name="int_col"
+        ).data
+        assert response.summary == NoSummary(reason=NoSummaryReason.TOO_LARGE)
+    assert summarize.call_count == 1
+    assert cached_row(xngin_session, datasource_id).data_type is None

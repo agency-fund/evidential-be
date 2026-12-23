@@ -746,6 +746,7 @@ class DwhSession:
             CannotFindTableError: If the table does not exist.
             DwhColumnNotFoundError: If the table has no such field.
             DwhTimeoutError: If the block's deadline or the statement timeout expires.
+            DwhBytesBilledLimitError: If BigQuery refuses a query because of max_bytes_billed.
         """
         return self._on_worker(
             "summarizing a field",
@@ -791,6 +792,17 @@ class DwhSession:
     def _connectivity_check_blocking(self) -> None:
         """Runs a minimal query to validate database connectivity and credentials."""
         self._session.execute(text("SELECT 1"))
+
+    def connect(self) -> None:
+        """Opens the connection that later calls reuse, which otherwise happens during the first of them.
+
+        Call this first to tell a failure to connect from a failure of the work that follows.
+
+        Raises:
+            DwhError: A subclass describing why the warehouse could not be reached or refused the credentials.
+                See _on_worker.
+        """
+        self._on_worker("connecting", self._session.connection)
 
     def connectivity_check(self) -> None:
         """Validate that the configured warehouse is reachable and credentials are valid.

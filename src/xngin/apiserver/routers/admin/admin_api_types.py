@@ -667,7 +667,7 @@ type ExtentValue = Annotated[
             "- integer, double precision, and numeric: a number.\n"
             "- bigint: the number as a string, because it may exceed the precision of a JSON number.\n"
             "- date and timestamp: an ISO 8601 string.\n\n"
-            "Null when the field has no non-null values, or the value is not a finite number."
+            "Null when the field has no non-null values, or the value is not a finite number or date."
         ),
     ),
 ]

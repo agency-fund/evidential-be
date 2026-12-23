@@ -7,17 +7,19 @@ reaches these only through the DwhSession methods; tests call them directly with
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
     Column,
+    ColumnElement,
     Executable,
     Float,
     Integer,
     Label,
     Table,
+    case,
     cast,
     func,
     literal,
@@ -192,7 +194,9 @@ def summarize_field(
     if data_type in EXEMPLAR_DATA_TYPES:
         return _summarize_exemplars(execute, column, max_exemplars=max_exemplars, max_distinct=max_distinct)
     if data_type in EXTENT_DATA_TYPES:
-        return _summarize_extent(execute, column, data_type)
+        # psycopg cannot decode Postgres dates that Python cannot represent, such as infinity.
+        is_postgres = session.get_bind().dialect.name == "postgresql"
+        return _summarize_extent(execute, column, data_type, check_date_range=is_postgres)
     if data_type == DataType.BOOLEAN:
         return _summarize_boolean(execute, column)
     return NoSummary(reason=NoSummaryReason.UNSUPPORTED_TYPE)
@@ -212,22 +216,30 @@ def _summarize_exemplars(
     if n_distinct > max_distinct:
         return NoSummary(reason=NoSummaryReason.HIGH_CARDINALITY)
 
-    value_count = func.count().label("value_count")
+    # The count has no label, because ordering by one would be ambiguous for a field of the same name.
     rows = execute(
-        select(column, value_count)
+        select(column, func.count())
         .where(column.is_not(None))
         .group_by(column)
-        .order_by(value_count.desc(), column)
+        .order_by(func.count().desc(), column)
         .limit(max_exemplars)
     ).all()
     values = [FieldValueCount(value=str(value), count=count) for value, count in rows]
     return ExemplarsSummary(values=values, truncated=n_distinct > len(values), approx_distinct=n_distinct)
 
 
-def _summarize_extent(execute: Callable[[Executable], Result], column: Column, data_type: DataType) -> FieldSummary:
-    n_rows, n_values, min_, max_ = execute(
-        select(func.count(), func.count(column), func.min(column), func.max(column))
-    ).one()
+def _summarize_extent(
+    execute: Callable[[Executable], Result], column: Column, data_type: DataType, *, check_date_range: bool
+) -> FieldSummary:
+    """Summarizes the range of column. check_date_range nulls date bounds that Python cannot represent."""
+    lowest: ColumnElement = func.min(column)
+    highest: ColumnElement = func.max(column)
+    if check_date_range and data_type in {DataType.DATE, DataType.TIMESTAMP_WITHOUT_TIMEZONE}:
+        python_type = date if data_type == DataType.DATE else datetime
+        lowest, highest = (
+            case((bound.between(python_type.min, python_type.max), bound)) for bound in (lowest, highest)
+        )
+    n_rows, n_values, min_, max_ = execute(select(func.count(), func.count(column), lowest, highest)).one()
     if n_rows == 0:
         return NoSummary(reason=NoSummaryReason.EMPTY)
     return ExtentSummary(

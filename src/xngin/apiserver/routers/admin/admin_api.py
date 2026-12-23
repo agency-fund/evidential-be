@@ -36,7 +36,7 @@ from xngin.apiserver.dwh.dwh_session import DwhSession
 from xngin.apiserver.dwh.field_aliases import FieldAliases
 from xngin.apiserver.dwh.inspections import create_inspect_table_response_from_table
 from xngin.apiserver.exceptionhandlers import XHTTPValidationError
-from xngin.apiserver.exceptions_common import DwhTimeoutError, LateValidationError
+from xngin.apiserver.exceptions_common import DwhBytesBilledLimitError, DwhTimeoutError, LateValidationError
 from xngin.apiserver.limits import (
     MAX_LENGTH_OF_EMAIL_VALUE,
     MAX_LENGTH_OF_NAME_VALUE,
@@ -1566,7 +1566,10 @@ def get_cached_field_summary(
 
     When refresh is true, a summary expires after INSPECT_FIELD_MIN_REFRESH_SECS at the latest.
     """
-    cached = session.get(tables.DatasourceFieldsInspected, (datasource_id, table_name, field_name))
+    # populate_existing because another request may have replaced a row that this session has already read.
+    cached = session.get(
+        tables.DatasourceFieldsInspected, (datasource_id, table_name, field_name), populate_existing=True
+    )
     if cached is None or cached.max_distinct != flags.INSPECT_FIELD_MAX_DISTINCT:
         return None
     try:
@@ -1639,7 +1642,8 @@ def invalidate_changed_field_summaries(
 
 
 @router.get(
-    "/datasources/{datasource_id}/inspect/{table_name}/fields/{field_name}",
+    # Field names may contain slashes, which only a path parameter matches, even when they are percent-encoded.
+    "/datasources/{datasource_id}/inspect/{table_name}/fields/{field_name:path}",
     responses=DWH_ERROR_RESPONSES,
 )
 def inspect_field_in_datasource(
@@ -1664,7 +1668,9 @@ def inspect_field_in_datasource(
     - Other fields: no summary.
 
     Summaries, including string values, are stored encrypted and reused until they expire or the data source is updated.
-    A summary that takes too long to compute returns reason `timeout`, which is reused for a few minutes.
+    A summary that takes too long to compute returns reason `timeout`, which is reused for a few minutes, unless an
+    earlier summary has not expired: then that one is returned. On BigQuery, a summary that would scan too much data
+    returns reason `too_large`.
 
     When the data source has not enabled field summaries, returns reason `disabled` without querying it.
     """
@@ -1682,13 +1688,15 @@ def inspect_field_in_datasource(
             detail="Only remote datasources may be inspected.",
         )
 
+    stored_config = datasource.config
     # End the transaction so that its connection returns to the pool during the warehouse work.
     session.commit()
 
     data_type: DataType | None
     summary: FieldSummary
-    # A timeout while connecting propagates as a DwhTimeoutError (424).
     with DwhSession.open(config.dwh, timeout=flags.INSPECT_FIELD_TIMEOUT_SECS) as dwh:
+        # Outside the try, so that a timeout while connecting propagates as a DwhTimeoutError (424).
+        dwh.connect()
         try:
             data_type, summary = dwh.summarize_field(
                 table_name,
@@ -1699,7 +1707,26 @@ def inspect_field_in_datasource(
             )
         except DwhTimeoutError:
             data_type, summary = None, NoSummary(reason=NoSummaryReason.TIMEOUT)
+        except DwhBytesBilledLimitError:
+            data_type, summary = None, NoSummary(reason=NoSummaryReason.TOO_LARGE)
     response = InspectFieldResponse(summary=summary)
+
+    # The datasource may have been changed or deleted during the warehouse work, which deleted its stored summaries.
+    # Storing this one would bring back values from the old connection, or values it no longer allows us to store. The
+    # lock makes a concurrent change wait until this summary is committed, so that the change deletes it too.
+    current = session.get(tables.Datasource, datasource_id, populate_existing=True, with_for_update={"read": True})
+    if current is None or not current.enable_field_summaries or current.config != stored_config:
+        session.rollback()
+        return response
+
+    # A timeout says nothing about the field, so it does not replace a summary that has not expired.
+    if (
+        isinstance(summary, NoSummary)
+        and summary.reason == NoSummaryReason.TIMEOUT
+        and (earlier := get_cached_field_summary(session, datasource_id, table_name, field_name, refresh=False))
+    ):
+        session.rollback()
+        return earlier
 
     store_field_summary(
         session,

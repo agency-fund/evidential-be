@@ -1,7 +1,7 @@
 """Tests for queries.py."""
 
 import pytest
-from sqlalchemy import Boolean, Column, MetaData, Table, event, insert, text
+from sqlalchemy import Boolean, Column, MetaData, String, Table, event, insert, text
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
@@ -260,6 +260,25 @@ def test_summarize_string_field_at_max_distinct_returns_values(queries_dwh_sessi
 def test_summarize_string_field_above_max_distinct_is_high_cardinality(queries_dwh_session, field_summary_tables):
     summary = summarize(queries_dwh_session, field_summary_tables.table, "str_col", max_distinct=2)
     assert summary == NoSummary(reason=NoSummaryReason.HIGH_CARDINALITY)
+
+
+def test_summarize_string_field_named_like_the_count(queries_dwh_engine, queries_dwh_session):
+    table = Table("test_field_summary_value_count", MetaData(), Column("value_count", String), Column("count", String))
+    table.drop(queries_dwh_engine, checkfirst=True)
+    table.create(queries_dwh_engine)
+    try:
+        with queries_dwh_engine.begin() as conn:
+            conn.execute(insert(table), [{"value_count": v, "count": v} for v in ("a", "b", "b")])
+        summaries = [summarize(queries_dwh_session, table, name) for name in ("value_count", "count")]
+        queries_dwh_session.rollback()  # Releases the lock that would block dropping the table.
+    finally:
+        table.drop(queries_dwh_engine)
+    expected = ExemplarsSummary(
+        values=[FieldValueCount(value="b", count=2), FieldValueCount(value="a", count=1)],
+        truncated=False,
+        approx_distinct=2,
+    )
+    assert summaries == [expected, expected]
 
 
 def test_summarize_all_null_string_field_returns_no_values(queries_dwh_session, field_summary_tables):
