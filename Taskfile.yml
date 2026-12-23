@@ -90,7 +90,7 @@ tasks:
     interactive: true
     status:
       - which atlas
-    cmd: curl -sSf https://atlasgo.sh | sh
+    cmd: curl -sSf https://atlasgo.sh | ATLAS_VERSION=v1.4.7 sh
   install-uv:
     interactive: true
     status:

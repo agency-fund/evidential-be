@@ -34,6 +34,7 @@ from xngin.apiserver.limits import (
     MAX_NUMBER_OF_ARMS,
     MAX_NUMBER_OF_CONTEXTS,
     MAX_NUMBER_OF_FIELDS,
+    MAX_NUMBER_OF_FILTER_VALUES,
     MAX_NUMBER_OF_FILTERS,
     MAX_NUMBER_OF_POWER_CURVE_POINTS,
 )
@@ -1024,6 +1025,18 @@ class Filter(ApiBaseModel):
         return self
 
 
+def _check_filter_value_counts(filters: list[Filter]) -> list[Filter]:
+    # Not enforced on Filter itself: participant_metrics_queries builds Filters internally with up to
+    # PARTICIPANT_BATCH_SIZE participant IDs.
+    for filter_ in filters:
+        if len(filter_.value) > MAX_NUMBER_OF_FILTER_VALUES:
+            raise ValueError(
+                f"Filter on {filter_.field_name!r} can have at most {MAX_NUMBER_OF_FILTER_VALUES} values, "
+                f"not {len(filter_.value)}"
+            )
+    return filters
+
+
 class Stratum(ApiBaseModel):
     """Describes a variable used for stratification."""
 
@@ -1134,6 +1147,7 @@ class BaseFrequentistDesignSpec(BaseDesignSpec):
             ),
             max_length=MAX_NUMBER_OF_FILTERS,
         ),
+        AfterValidator(_check_filter_value_counts),
     ]
 
     desired_n: Annotated[
@@ -1587,6 +1601,7 @@ class PowerRequest(ApiBaseModel):
             ),
             max_length=MAX_NUMBER_OF_FILTERS,
         ),
+        AfterValidator(_check_filter_value_counts),
     ] = []
     n_arms: Annotated[
         int,

@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from xngin.apiserver.limits import MAX_NUMBER_OF_FILTER_VALUES
 from xngin.apiserver.routers.common_api_types import (
     CreateExperimentRequest,
     DesignSpecMetric,
@@ -653,3 +654,40 @@ def test_one_time_metric_rejected_for_online_experiments():
 
     with pytest.raises(ValidationError, match="use_one_time_metric is only supported for preassigned experiments"):
         OnlineFrequentistExperimentSpec.model_validate(payload)
+
+
+def _filter_with_n_values(relation: str, n: int) -> dict:
+    return {"field_name": "country", "relation": relation, "value": [f"v{i}" for i in range(n)]}
+
+
+def _power_request_payload(filters: list[dict]) -> dict:
+    return {
+        "table_name": "dwh",
+        "n_arms": 2,
+        "metrics": [{"field_name": "metric1", "metric_pct_change": 0.1}],
+        "filters": filters,
+    }
+
+
+@pytest.mark.parametrize("relation", ["includes", "excludes"])
+def test_filters_accept_max_number_of_values(relation):
+    filters = [_filter_with_n_values(relation, MAX_NUMBER_OF_FILTER_VALUES)]
+
+    PreassignedFrequentistExperimentSpec.model_validate(_preassigned_spec_payload(filters=filters))
+    PowerRequest.model_validate(_power_request_payload(filters))
+
+
+@pytest.mark.parametrize("relation", ["includes", "excludes"])
+def test_filters_reject_more_than_max_number_of_values(relation):
+    filters = [_filter_with_n_values(relation, MAX_NUMBER_OF_FILTER_VALUES + 1)]
+    expected = f"at most {MAX_NUMBER_OF_FILTER_VALUES} values, not {MAX_NUMBER_OF_FILTER_VALUES + 1}"
+    with pytest.raises(ValidationError, match=expected):
+        PreassignedFrequentistExperimentSpec.model_validate(_preassigned_spec_payload(filters=filters))
+    with pytest.raises(ValidationError, match=expected):
+        PowerRequest.model_validate(_power_request_payload(filters))
+
+
+def test_filter_model_itself_allows_more_than_max_number_of_values():
+    # Internal participant-ID filters exceed the API limit; see _check_filter_value_counts.
+    value = list(range(MAX_NUMBER_OF_FILTER_VALUES + 1))
+    assert len(Filter(field_name="id", relation=Relation.INCLUDES, value=value).value) == len(value)
