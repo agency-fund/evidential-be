@@ -2,6 +2,8 @@ import { defineRailway, github, project, service } from "railway/iac";
 
 export const partial = "evidential-be";
 
+const WORKER_DRAINING_SECONDS = 120; // checked by src/xngin/apiserver/worker/test_cli.py
+
 export default defineRailway(() => {
   const evidentialBe = github("agency-fund/evidential-be", { branch: "main", checkSuites: true });
 
@@ -9,7 +11,7 @@ export default defineRailway(() => {
     source: evidentialBe,
     build: { buildEnvironment: "V3", builder: "DOCKERFILE", dockerfilePath: "Dockerfile.worker.railway", watchPatterns: [".dockerignore", ".gitignore", "Dockerfile.worker.railway", "atlas.hcl", "migrations/**", "pyproject.toml", "src/**", "static/**", "uv.lock"] },
     replicas: { "us-west2": 1 },
-    deploy: { drainingSeconds: 120, restartPolicyType: "ALWAYS", limitOverride: { containers: { cpu: 6, memoryBytes: 16000000000 } } },
+    deploy: { drainingSeconds: WORKER_DRAINING_SECONDS, restartPolicyType: "ALWAYS", limitOverride: { containers: { cpu: 6, memoryBytes: 16000000000 } } },
     networking: { privateNetworkEndpoint: "xngin-snapshots" },
   });
   const evidentialBe2 = service("evidential-be", {
