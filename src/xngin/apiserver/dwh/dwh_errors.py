@@ -381,8 +381,7 @@ def _classify_google_api(exc: google.api_core.exceptions.GoogleAPIError, dwh_con
     dataset = dwh_config.dataset_id if isinstance(dwh_config, BqDsn) else None
     where = f"{project}.{dataset}" if project and dataset else "the configured dataset"
     reason = _google_reason(exc)
-    # Checked before the exception's type, which varies: a failed job whose reason the client library does not know,
-    # such as this one, is raised as an InternalServerError.
+    # Checked first because the client library may raise this as a BadRequest or an InternalServerError.
     if reason == "bytesBilledLimitExceeded":
         return DwhBytesBilledLimitError("The query would scan more data than allowed.", dwh_message=text)
     if isinstance(exc, google.api_core.exceptions.Forbidden):

@@ -173,7 +173,7 @@ class DataType(enum.StrEnum):
 
 
 class NoSummaryReason(enum.StrEnum):
-    """Why a field has no summary:
+    """Why a field has no summary.
 
     - high_cardinality: the string field has too many distinct values to list.
     - unsupported_type: the field's data type has no summary.

@@ -1551,22 +1551,15 @@ def invalidate_inspect_field_cache(session: Session, datasource_id: str) -> None
 
 
 def field_summary_aad(datasource_id: str, table_name: str, field_name: str) -> str:
-    """Returns the encryption context that binds a stored summary to its field.
-
-    JSON keeps the encoding unambiguous: table and field names are arbitrary, so joining them with a delimiter could
-    give two fields the same context.
-    """
+    """Returns the AAD that binds a stored summary to its field. JSON keeps arbitrary names unambiguous."""
     return json.dumps(["field_summary", datasource_id, table_name, field_name], separators=(",", ":"))
 
 
 def get_cached_field_summary(
     session: Session, datasource_id: str, table_name: str, field_name: str, *, refresh: bool
 ) -> InspectFieldResponse | None:
-    """Returns the stored summary of a field, or None if it is missing, expired, unreadable, or has another cutoff.
-
-    When refresh is true, a summary expires after INSPECT_FIELD_MIN_REFRESH_SECS at the latest.
-    """
-    # populate_existing because another request may have replaced a row that this session has already read.
+    """Returns the stored summary of a field, or None if it must be recomputed."""
+    # Another request may have replaced a row that this session has already read.
     cached = session.get(
         tables.DatasourceFieldsInspected, (datasource_id, table_name, field_name), populate_existing=True
     )
@@ -1577,8 +1570,7 @@ def get_cached_field_summary(
             cached.encrypted_response, field_summary_aad(datasource_id, table_name, field_name)
         )
     except Exception as exc:
-        # Each encryption backend raises its own errors, such as for a retired key or an unreachable KMS. The summary
-        # can be recomputed, so none of them should fail the request.
+        # Each encryption backend raises its own errors. The summary can be recomputed, so none should fail the request.
         logger.warning(f"Recomputing a field summary that could not be decrypted: {exc!r}")
         return None
     try:
@@ -1603,7 +1595,7 @@ def store_field_summary(
     data_type: DataType | None,
     max_distinct: int,
 ) -> None:
-    """Encrypts and stores the summary of a field, replacing any earlier one. Does not commit."""
+    """Encrypts and stores the summary of a field. Does not commit."""
     try:
         encrypted_response = secretservice.get_symmetric().encrypt(
             response.model_dump_json(), field_summary_aad(datasource_id, table_name, field_name)
@@ -1621,14 +1613,21 @@ def store_field_summary(
     session.execute(
         pg_insert(tables.DatasourceFieldsInspected)
         .values(datasource_id=datasource_id, table_name=table_name, field_name=field_name, **values)
-        .on_conflict_do_update(index_elements=["datasource_id", "table_name", "field_name"], set_=values)
+        .on_conflict_do_update(
+            index_elements=[
+                tables.DatasourceFieldsInspected.datasource_id,
+                tables.DatasourceFieldsInspected.table_name,
+                tables.DatasourceFieldsInspected.field_name,
+            ],
+            set_=values,
+        )
     )
 
 
 def invalidate_changed_field_summaries(
     session: Session, datasource_id: str, table_name: str, fields: Iterable[FieldMetadata]
 ) -> None:
-    """Deletes the stored field summaries of a table whose field is gone or has a different or unknown data type."""
+    """Deletes the stored summaries of fields that are gone or whose data type changed or is unknown."""
     data_types = {field.field_name: field.data_type for field in fields}
     rows = session.scalars(
         select(tables.DatasourceFieldsInspected).where(
@@ -1642,7 +1641,7 @@ def invalidate_changed_field_summaries(
 
 
 @router.get(
-    # Field names may contain slashes, which only a path parameter matches, even when they are percent-encoded.
+    # :path because field names may contain slashes.
     "/datasources/{datasource_id}/inspect/{table_name}/fields/{field_name:path}",
     responses=DWH_ERROR_RESPONSES,
 )
@@ -1653,26 +1652,13 @@ def inspect_field_in_datasource(
     session: Annotated[Session, Depends(xngin_sync_db_session)],
     refresh: Annotated[
         bool,
-        Query(
-            description="Recompute the summary instead of returning the stored one, unless it was just computed (by "
-            "default, less than a minute ago)."
-        ),
+        Query(description="Recompute the summary, unless it was just computed."),
     ] = False,
 ) -> InspectFieldResponse:
     """Summarizes the values of one field in a table, as hints for building filters.
 
-    The summary depends on the field's data type:
-    - String fields: the most frequent non-null values, unless the field has too many distinct values.
-    - Numeric, date, and timestamp fields: the smallest and largest values.
-    - Boolean fields: the number of true, false, and null values.
-    - Other fields: no summary.
-
-    Summaries, including string values, are stored encrypted and reused until they expire or the data source is updated.
-    A summary that takes too long to compute returns reason `timeout`, which is reused for a few minutes, unless an
-    earlier summary has not expired: then that one is returned. On BigQuery, a summary that would scan too much data
-    returns reason `too_large`.
-
-    When the data source has not enabled field summaries, returns reason `disabled` without querying it.
+    Strings return their most frequent values, numbers and dates their range, and booleans their counts. Summaries are
+    stored encrypted and reused until they expire or the datasource is updated.
     """
     if not datasource.enable_field_summaries:
         return InspectFieldResponse(summary=NoSummary(reason=NoSummaryReason.DISABLED))
@@ -1695,8 +1681,8 @@ def inspect_field_in_datasource(
     data_type: DataType | None
     summary: FieldSummary
     with DwhSession.open(config.dwh, timeout=flags.INSPECT_FIELD_TIMEOUT_SECS) as dwh:
-        # Outside the try, so that a timeout while connecting propagates as a DwhTimeoutError (424).
-        dwh.connect()
+        # Outside the try, so that failing to connect is an error rather than a slow summary.
+        dwh.connectivity_check()
         try:
             data_type, summary = dwh.summarize_field(
                 table_name,
@@ -1711,22 +1697,26 @@ def inspect_field_in_datasource(
             data_type, summary = None, NoSummary(reason=NoSummaryReason.TOO_LARGE)
     response = InspectFieldResponse(summary=summary)
 
-    # The datasource may have been changed or deleted during the warehouse work, which deleted its stored summaries.
-    # Storing this one would bring back values from the old connection, or values it no longer allows us to store. The
-    # lock makes a concurrent change wait until this summary is committed, so that the change deletes it too.
-    current = session.get(tables.Datasource, datasource_id, populate_existing=True, with_for_update={"read": True})
+    # Do not store the summary if the datasource changed during the warehouse work. The lock makes a concurrent update
+    # wait for our commit, so that it deletes this summary too.
+    current = session.scalar(
+        select(tables.Datasource)
+        .where(tables.Datasource.id == datasource_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
     if current is None or not current.enable_field_summaries or current.config != stored_config:
         session.rollback()
         return response
 
-    # A timeout says nothing about the field, so it does not replace a summary that has not expired.
+    # A timeout does not replace a summary that has not expired.
     if (
         isinstance(summary, NoSummary)
         and summary.reason == NoSummaryReason.TIMEOUT
-        and (earlier := get_cached_field_summary(session, datasource_id, table_name, field_name, refresh=False))
+        and (cached := get_cached_field_summary(session, datasource_id, table_name, field_name, refresh=False))
     ):
         session.rollback()
-        return earlier
+        return cached
 
     store_field_summary(
         session,

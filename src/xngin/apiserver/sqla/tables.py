@@ -475,11 +475,7 @@ class DatasourceTablesInspected(Base):
 
 
 class DatasourceFieldsInspected(Base):
-    """Stores the most recent summary of the values of a field in a datasource table.
-
-    Summaries may list string values, which are customer data, so the response is encrypted at rest. Rows are deleted
-    when the datasource is updated, so a summary never outlives the connection settings it came from.
-    """
+    """Stores the most recent summary of a field's values, encrypted because it may list customer data."""
 
     __tablename__ = "datasource_fields_inspected"
 
@@ -489,8 +485,7 @@ class DatasourceFieldsInspected(Base):
 
     # InspectFieldResponse as JSON, encrypted with an AAD naming the datasource, table, and field.
     encrypted_response: Mapped[str] = mapped_column()
-    # The DataType the field had when it was summarized. Null if the summary timed out or was too large to compute,
-    # because the type may not have been read yet.
+    # The DataType the field had when it was summarized. Null if the summary could not be computed.
     data_type: Mapped[str | None] = mapped_column()
     # Timestamp of the last update to `encrypted_response`
     response_last_updated: Mapped[datetime] = mapped_column()

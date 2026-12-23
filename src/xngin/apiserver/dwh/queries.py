@@ -180,12 +180,7 @@ def summarize_field(
 ) -> FieldSummary:
     """Summarizes the values of column as hints for building filters.
 
-    - String fields: up to max_exemplars most frequent non-null values, or high_cardinality above max_distinct.
-    - Numeric, date, and timestamp fields: min, max, and null count.
-    - Boolean fields: the number of true, false, and null values.
-    - Other types: unsupported_type, without querying.
-
-    A table with no rows returns empty. query_options is called before each query and returns its execution options.
+    query_options is called before each query and returns its execution options.
     """
 
     def execute(stmt: Executable) -> Result:
@@ -216,7 +211,7 @@ def _summarize_exemplars(
     if n_distinct > max_distinct:
         return NoSummary(reason=NoSummaryReason.HIGH_CARDINALITY)
 
-    # The count has no label, because ordering by one would be ambiguous for a field of the same name.
+    # Not labeled: ordering by a label is ambiguous when the field has the same name.
     rows = execute(
         select(column, func.count())
         .where(column.is_not(None))
@@ -231,7 +226,6 @@ def _summarize_exemplars(
 def _summarize_extent(
     execute: Callable[[Executable], Result], column: Column, data_type: DataType, *, check_date_range: bool
 ) -> FieldSummary:
-    """Summarizes the range of column. check_date_range nulls date bounds that Python cannot represent."""
     lowest: ColumnElement = func.min(column)
     highest: ColumnElement = func.max(column)
     if check_date_range and data_type in {DataType.DATE, DataType.TIMESTAMP_WITHOUT_TIMEZONE}:

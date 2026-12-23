@@ -163,4 +163,4 @@ class DwhQueryError(DwhError):
 
 
 class DwhBytesBilledLimitError(DwhQueryError):
-    """Raised when BigQuery refuses a query that would scan more bytes than the maximum_bytes_billed we set on it."""
+    """Raised when a BigQuery query would scan more than its maximum_bytes_billed."""

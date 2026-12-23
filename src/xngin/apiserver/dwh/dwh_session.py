@@ -707,14 +707,9 @@ class DwhSession:
         return data_type, summary
 
     def _limit_next_query_blocking(self, max_bytes_billed: int) -> dict[str, Any]:
-        """Has the warehouse cancel the next query when this block's deadline passes, and returns its execution options.
+        """Limits the next query to the time left in this block, and returns its execution options.
 
-        Our deadline stops waiting but cannot cancel a query, so call this before each query to give it only the time
-        left:
-        - BigQuery: returns a job_config with that job timeout. It also refuses, without billing, a query that would
-          scan more than max_bytes_billed.
-        - Postgres and Redshift: sets statement_timeout, which lasts for the rest of this DwhSession because its
-          transaction is never committed.
+        Call this before each query: our deadline stops waiting for a query, but does not cancel it.
         """
         remaining_ms = max(1, int(self._timeout.remaining * 1000))
         if isinstance(self._dwh_config, BqDsn):
@@ -729,15 +724,12 @@ class DwhSession:
     ) -> tuple[DataType, FieldSummary]:
         """Summarize the values of a field, as hints for building filters. See queries.summarize_field.
 
-        Fields whose data type has no summary return unsupported_type without querying. On BigQuery, Postgres, and
-        Redshift, the warehouse cancels each query when this block's deadline passes.
-
         Args:
             table_name: Name of the table. Only unqualified table names are supported.
             field_name: Name of the field.
             max_exemplars: The most string values to return.
             max_distinct: String fields with more distinct values than this return no values.
-            max_bytes_billed: BigQuery refuses, without billing, any query that would scan more bytes than this.
+            max_bytes_billed: The most bytes a BigQuery query may scan.
 
         Returns:
             The field's data type and its summary.
@@ -792,17 +784,6 @@ class DwhSession:
     def _connectivity_check_blocking(self) -> None:
         """Runs a minimal query to validate database connectivity and credentials."""
         self._session.execute(text("SELECT 1"))
-
-    def connect(self) -> None:
-        """Opens the connection that later calls reuse, which otherwise happens during the first of them.
-
-        Call this first to tell a failure to connect from a failure of the work that follows.
-
-        Raises:
-            DwhError: A subclass describing why the warehouse could not be reached or refused the credentials.
-                See _on_worker.
-        """
-        self._on_worker("connecting", self._session.connection)
 
     def connectivity_check(self) -> None:
         """Validate that the configured warehouse is reachable and credentials are valid.

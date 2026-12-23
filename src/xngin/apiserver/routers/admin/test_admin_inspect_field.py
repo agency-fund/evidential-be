@@ -741,7 +741,7 @@ def test_inspect_field_timeout_while_connecting_is_an_error_and_is_not_stored(
     mocker.patch("psycopg.Connection.connect", side_effect=stall)
     mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_TIMEOUT_SECS", 2)
     try:
-        with expect_status_code(424, code_eq="dwh_timeout", message_contains="connecting"):
+        with expect_status_code(424, code_eq="dwh_timeout", message_contains="connectivity check"):
             aclient.inspect_field_in_datasource(datasource_id=datasource_id, table_name=TABLE, field_name="int_col")
     finally:
         release.set()
