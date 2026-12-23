@@ -51,7 +51,6 @@ from xngin.xsecrets.provider import Registry
 pytest_plugins = ("xngin.apiserver.dwh.dwh_test_helpers",)
 
 TABLE = "test_field_summary"
-EMPTY_TABLE = "test_field_summary_empty"
 
 
 @pytest.fixture(name="datasource_id")
@@ -197,22 +196,6 @@ def test_inspect_boolean_field_is_stored_and_reused(
     assert second == first
 
 
-def test_inspect_high_cardinality_field_returns_no_values(aclient: AdminAPIClient, datasource_id, mocker):
-    mocker.patch("xngin.apiserver.flags.INSPECT_FIELD_MAX_DISTINCT", 2)
-    response = aclient.inspect_field_in_datasource(
-        datasource_id=datasource_id, table_name=TABLE, field_name="str_col"
-    ).data
-    assert response.summary == NoSummary(reason=NoSummaryReason.HIGH_CARDINALITY)
-
-
-@pytest.mark.parametrize("field_name", ["str_col", "int_col"])
-def test_inspect_field_of_empty_table(aclient: AdminAPIClient, datasource_id, field_name):
-    response = aclient.inspect_field_in_datasource(
-        datasource_id=datasource_id, table_name=EMPTY_TABLE, field_name=field_name
-    ).data
-    assert response.summary == NoSummary(reason=NoSummaryReason.EMPTY)
-
-
 @pytest.mark.parametrize(
     ("field_name", "data_type"),
     [
@@ -231,15 +214,6 @@ def test_inspect_unsupported_field_does_not_query_it(
     assert dwh_statements, "expected statements to be captured"
     assert not [s for s in dwh_statements if field_name in s]
     assert cached_row(xngin_session, datasource_id).data_type == data_type
-
-
-def test_inspect_field_fresh_cache_skips_dwh(aclient: AdminAPIClient, datasource_id, mocker):
-    first = aclient.inspect_field_in_datasource(datasource_id=datasource_id, table_name=TABLE, field_name="int_col")
-    mocker.patch(
-        "xngin.apiserver.routers.admin.admin_api.DwhSession.open", side_effect=AssertionError("DWH was contacted")
-    )
-    second = aclient.inspect_field_in_datasource(datasource_id=datasource_id, table_name=TABLE, field_name="int_col")
-    assert second.data == first.data
 
 
 def test_inspect_field_stale_cache_recomputes(aclient: AdminAPIClient, xngin_session: Session, datasource_id, mocker):

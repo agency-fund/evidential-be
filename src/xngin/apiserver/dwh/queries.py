@@ -56,7 +56,6 @@ EXTENT_DATA_TYPES = frozenset({
     DataType.DATE,
     DataType.TIMESTAMP_WITHOUT_TIMEZONE,
 })
-SUMMARIZED_DATA_TYPES = EXEMPLAR_DATA_TYPES | EXTENT_DATA_TYPES | {DataType.BOOLEAN}
 
 
 def get_raw_metric_stats(

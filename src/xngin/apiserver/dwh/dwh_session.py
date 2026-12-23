@@ -34,9 +34,9 @@ from xngin.apiserver.exceptions_common import (
     LateValidationError,
     UnsupportedTableNameError,
 )
-from xngin.apiserver.routers.admin.admin_api_types import FieldSummary, NoSummary
+from xngin.apiserver.routers.admin.admin_api_types import FieldSummary
 from xngin.apiserver.routers.common_api_types import DesignSpecMetricRequest, Filter
-from xngin.apiserver.routers.common_enums import DataType, NoSummaryReason
+from xngin.apiserver.routers.common_enums import DataType
 from xngin.apiserver.settings import (
     SA_LOGGER_NAME_FOR_DWH,
     TIMEOUT_SECS_FOR_CUSTOMER_POSTGRES,
@@ -694,8 +694,6 @@ class DwhSession:
         sa_table = self._inspect_table_blocking(table_name)
         column = queries.find_field(sa_table, field_name)
         data_type = DataType.match(column.type)
-        if data_type not in queries.SUMMARIZED_DATA_TYPES:
-            return data_type, NoSummary(reason=NoSummaryReason.UNSUPPORTED_TYPE)
         summary = queries.summarize_field(
             self._session,
             column,
