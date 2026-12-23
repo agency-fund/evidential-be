@@ -1,7 +1,7 @@
 """Tests for queries.py."""
 
 import pytest
-from sqlalchemy import Boolean, Column, MetaData, String, Table, event, insert, text
+from sqlalchemy import Boolean, Column, String, Table, event, text
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
@@ -262,17 +262,15 @@ def test_summarize_string_field_above_max_distinct_is_high_cardinality(queries_d
     assert summary == NoSummary(reason=NoSummaryReason.HIGH_CARDINALITY)
 
 
-def test_summarize_string_field_named_like_the_count(queries_dwh_engine, queries_dwh_session):
-    table = Table("test_field_summary_value_count", MetaData(), Column("value_count", String), Column("count", String))
-    table.drop(queries_dwh_engine, checkfirst=True)
-    table.create(queries_dwh_engine)
-    try:
-        with queries_dwh_engine.begin() as conn:
-            conn.execute(insert(table), [{"value_count": v, "count": v} for v in ("a", "b", "b")])
+def test_summarize_string_field_named_like_the_count(queries_dwh_session, temporary_table):
+    with temporary_table(
+        "test_field_summary_value_count",
+        Column("value_count", String),
+        Column("count", String),
+        rows=[{"value_count": v, "count": v} for v in ("a", "b", "b")],
+    ) as table:
         summaries = [summarize(queries_dwh_session, table, name) for name in ("value_count", "count")]
         queries_dwh_session.rollback()  # Releases the lock that would block dropping the table.
-    finally:
-        table.drop(queries_dwh_engine)
     expected = ExemplarsSummary(
         values=[FieldValueCount(value="b", count=2), FieldValueCount(value="a", count=1)],
         truncated=False,
@@ -331,17 +329,12 @@ def test_summarize_boolean_field_counts_values_in_one_query(
     assert len(statements) == 1
 
 
-def test_summarize_boolean_field_counts_missing_values_as_zero(queries_dwh_engine, queries_dwh_session):
-    all_null = Table("test_field_summary_all_null_bool", MetaData(), Column("x", Boolean))
-    all_null.drop(queries_dwh_engine, checkfirst=True)
-    all_null.create(queries_dwh_engine)
-    try:
-        with queries_dwh_engine.begin() as conn:
-            conn.execute(insert(all_null), [{"x": None}, {"x": None}])
+def test_summarize_boolean_field_counts_missing_values_as_zero(queries_dwh_session, temporary_table):
+    with temporary_table(
+        "test_field_summary_all_null_bool", Column("x", Boolean), rows=[{"x": None}, {"x": None}]
+    ) as all_null:
         summary = summarize(queries_dwh_session, all_null, "x")
         queries_dwh_session.rollback()  # Releases the lock that would block dropping the table.
-    finally:
-        all_null.drop(queries_dwh_engine)
     assert summary == BooleanSummary(true_count=0, false_count=0, null_count=2)
 
 

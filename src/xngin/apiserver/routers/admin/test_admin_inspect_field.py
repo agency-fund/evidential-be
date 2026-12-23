@@ -15,11 +15,8 @@ from sqlalchemy import (
     DateTime,
     Double,
     Engine,
-    MetaData,
     String,
-    Table,
     event,
-    insert,
     select,
     text,
     update,
@@ -471,18 +468,16 @@ def test_deleting_datasource_deletes_cached_fields(xngin_session: Session, aclie
 
 
 def test_inspect_field_with_nan_and_infinity_returns_null_bounds(
-    aclient: AdminAPIClient, xngin_session: Session, datasource_id, queries_dwh_engine
+    aclient: AdminAPIClient, xngin_session: Session, datasource_id, temporary_table
 ):
-    nan_table = Table("test_field_summary_nan", MetaData(), Column("x", Double))
-    nan_table.create(queries_dwh_engine)
-    try:
-        with queries_dwh_engine.begin() as conn:
-            conn.execute(insert(nan_table), [{"x": 1.0}, {"x": math.nan}, {"x": -math.inf}])
+    with temporary_table(
+        "test_field_summary_nan",
+        Column("x", Double),
+        rows=[{"x": 1.0}, {"x": math.nan}, {"x": -math.inf}],
+    ) as nan_table:
         response = aclient.inspect_field_in_datasource(
             datasource_id=datasource_id, table_name=nan_table.name, field_name="x"
         ).data
-    finally:
-        nan_table.drop(queries_dwh_engine)
     # Postgres sorts NaN above every number, so the max is NaN and the min is -Infinity.
     assert response.summary == ExtentSummary(min=None, max=None, null_count=0)
     assert len(cached_rows(xngin_session, datasource_id)) == 1
@@ -646,12 +641,8 @@ def test_inspect_field_releases_app_database_transaction_during_warehouse_work(
     assert idle_in_transaction == [0]
 
 
-def test_inspect_field_with_a_slash_in_its_name(aclient: AdminAPIClient, datasource_id, queries_dwh_engine):
-    table = Table("test_field_summary_slash", MetaData(), Column("Yes/No", String))
-    table.create(queries_dwh_engine)
-    try:
-        with queries_dwh_engine.begin() as conn:
-            conn.execute(insert(table), [{"Yes/No": "Yes"}])
+def test_inspect_field_with_a_slash_in_its_name(aclient: AdminAPIClient, datasource_id, temporary_table):
+    with temporary_table("test_field_summary_slash", Column("Yes/No", String), rows=[{"Yes/No": "Yes"}]) as table:
         for field_name in ("Yes/No", "Yes%2FNo"):
             response = aclient.inspect_field_in_datasource(
                 datasource_id=datasource_id, table_name=table.name, field_name=field_name
@@ -659,22 +650,17 @@ def test_inspect_field_with_a_slash_in_its_name(aclient: AdminAPIClient, datasou
             assert response.summary == ExemplarsSummary(
                 values=[FieldValueCount(value="Yes", count=1)], truncated=False, approx_distinct=1
             )
-    finally:
-        table.drop(queries_dwh_engine)
 
 
 def test_inspect_field_with_dates_python_cannot_represent_returns_null_bounds(
-    aclient: AdminAPIClient, datasource_id, queries_dwh_engine
+    aclient: AdminAPIClient, datasource_id, queries_dwh_engine, temporary_table
 ):
-    table = Table(
+    with temporary_table(
         "test_field_summary_infinity",
-        MetaData(),
         Column("valid_to", DateTime),
         Column("born", Date),
         Column("ordinary", Date),
-    )
-    table.create(queries_dwh_engine)
-    try:
+    ) as table:
         with queries_dwh_engine.begin() as conn:
             conn.execute(
                 text(
@@ -688,8 +674,6 @@ def test_inspect_field_with_dates_python_cannot_represent_returns_null_bounds(
             ).data.summary
             for field_name in ("valid_to", "born", "ordinary")
         }
-    finally:
-        table.drop(queries_dwh_engine)
     assert summaries == {
         "valid_to": ExtentSummary(min="2024-01-01T00:00:00", max=None, null_count=0),
         "born": ExtentSummary(min=None, max="2024-01-01", null_count=0),

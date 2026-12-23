@@ -1434,10 +1434,7 @@ def update_datasource(
         datasource.set_config(cfg)
 
     datasource.clear_table_list()
-    invalidate_inspect_tables = delete(tables.DatasourceTablesInspected).where(
-        tables.DatasourceTablesInspected.datasource_id == datasource.id
-    )
-    session.execute(invalidate_inspect_tables)
+    invalidate_inspect_table_cache(session, datasource.id)
     invalidate_inspect_field_cache(session, datasource.id)
 
     session.commit()
@@ -1555,6 +1552,10 @@ def field_summary_aad(datasource_id: str, table_name: str, field_name: str) -> s
     return json.dumps(["field_summary", datasource_id, table_name, field_name], separators=(",", ":"))
 
 
+def is_timeout(summary: FieldSummary) -> bool:
+    return isinstance(summary, NoSummary) and summary.reason == NoSummaryReason.TIMEOUT
+
+
 def get_cached_field_summary(
     session: Session, datasource_id: str, table_name: str, field_name: str, *, refresh: bool
 ) -> InspectFieldResponse | None:
@@ -1578,8 +1579,11 @@ def get_cached_field_summary(
     except ValidationError:
         # Stored by a release whose response schema differed.
         return None
-    timed_out = isinstance(response.summary, NoSummary) and response.summary.reason == NoSummaryReason.TIMEOUT
-    ttl = flags.INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS if timed_out else flags.INSPECT_FIELD_CACHE_TTL_SECS
+    ttl = (
+        flags.INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS
+        if is_timeout(response.summary)
+        else flags.INSPECT_FIELD_CACHE_TTL_SECS
+    )
     if refresh:
         ttl = min(ttl, flags.INSPECT_FIELD_MIN_REFRESH_SECS)
     return response if cache_is_fresh(cached.response_last_updated, timedelta(seconds=ttl)) else None
@@ -1710,10 +1714,8 @@ def inspect_field_in_datasource(
         return response
 
     # A timeout does not replace a summary that has not expired.
-    if (
-        isinstance(summary, NoSummary)
-        and summary.reason == NoSummaryReason.TIMEOUT
-        and (cached := get_cached_field_summary(session, datasource_id, table_name, field_name, refresh=False))
+    if is_timeout(summary) and (
+        cached := get_cached_field_summary(session, datasource_id, table_name, field_name, refresh=False)
     ):
         session.rollback()
         return cached

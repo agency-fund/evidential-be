@@ -1,3 +1,5 @@
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -379,3 +381,23 @@ def fixture_field_summary_tables(queries_dwh_engine):
         yield tables
     finally:
         metadata.drop_all(queries_dwh_engine)
+
+
+@pytest.fixture(name="temporary_table")
+def fixture_temporary_table(queries_dwh_engine):
+    """Returns a context manager that creates a table holding rows, and drops it on exit."""
+
+    @contextmanager
+    def temporary_table(name: str, *columns: Column, rows: Sequence[Mapping[str, Any]] = ()) -> Generator[Table]:
+        table = Table(name, MetaData(), *columns)
+        table.drop(queries_dwh_engine, checkfirst=True)
+        table.create(queries_dwh_engine)
+        try:
+            if rows:
+                with queries_dwh_engine.begin() as conn:
+                    conn.execute(insert(table), rows)
+            yield table
+        finally:
+            table.drop(queries_dwh_engine)
+
+    return temporary_table

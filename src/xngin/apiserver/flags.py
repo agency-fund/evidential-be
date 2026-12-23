@@ -68,10 +68,9 @@ DWH_TIMEOUT_SECS = float(os.environ.get("XNGIN_DWH_TIMEOUT_SECS", "120"))
 INSPECT_FIELD_TIMEOUT_SECS = float(os.environ.get("XNGIN_INSPECT_FIELD_TIMEOUT_SECS", "10"))
 # Seconds a stored summary is returned without recomputing it.
 INSPECT_FIELD_CACHE_TTL_SECS = float(os.environ.get("XNGIN_INSPECT_FIELD_CACHE_TTL_SECS", str(24 * 60 * 60)))
-# Seconds a timeout is returned without trying again, so that repeated requests do not start more warehouse queries.
+# Seconds a timeout is returned without trying again.
 INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS = float(os.environ.get("XNGIN_INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS", "300"))
-# Seconds after a summary is computed during which requests to refresh it return it unchanged, so that repeated clicks
-# do not start more warehouse queries.
+# Seconds after a summary is computed during which requests to refresh it are ignored.
 INSPECT_FIELD_MIN_REFRESH_SECS = float(os.environ.get("XNGIN_INSPECT_FIELD_MIN_REFRESH_SECS", "60"))
 # BigQuery refuses, without billing, any query that would scan more bytes than this.
 INSPECT_FIELD_MAX_BYTES_BILLED = int(os.environ.get("XNGIN_INSPECT_FIELD_MAX_BYTES_BILLED", str(10 * 1024**3)))
