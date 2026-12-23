@@ -199,6 +199,9 @@ config.csv
 # Exclude the atlas binary.
 atlas
 
+# Node dependencies for .railway/railway.ts (Railway Infrastructure as Code).
+/node_modules/
+
 # Ignore AI tool data
 .aider*
 CONVENTIONS.md
