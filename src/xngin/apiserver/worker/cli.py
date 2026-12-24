@@ -193,7 +193,7 @@ def exit_now(exit_code: int) -> None:
     A warehouse call that outlives its timeout keeps running on a helper thread, possibly forever. A normal
     interpreter exit joins every executor thread and would wait for them, so flush what we can and exit without
     running exit handlers, even when an exception is propagating. Railway's ALWAYS restart policy
-    (railway.worker.json) then starts a fresh process.
+    (.railway/railway.ts) then starts a fresh process.
     """
     logger.info(f"Worker exiting with status {exit_code}.")
     sentry_sdk.flush()

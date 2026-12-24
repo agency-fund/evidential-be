@@ -1,7 +1,7 @@
 import contextlib
 import inspect
-import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -12,7 +12,7 @@ from xngin.apiserver.worker import cli
 from xngin.apiserver.worker.tq import task_queue_thread
 from xngin.apiserver.worker.tq.task_queue import TaskQueue
 
-RAILWAY_CONFIG = Path(__file__).parents[4] / "railway.worker.json"
+RAILWAY_CONFIG = Path(__file__).parents[4] / ".railway" / "railway.ts"
 
 
 @pytest.fixture
@@ -38,9 +38,9 @@ def exits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 def test_railway_draining_covers_default_warehouse_timeouts():
     # The task queue is joined first, then the executor drains, so shutdown can take the sum of the two.
     defaults = inspect.signature(cli.run).parameters
-    draining = json.loads(RAILWAY_CONFIG.read_text())["deploy"]["drainingSeconds"]
+    (draining,) = re.findall(r"WORKER_DRAINING_SECONDS = (\d+)", RAILWAY_CONFIG.read_text())
     longest_attempt = max(defaults["dwh_pull_timeout"].default, defaults["snapshot_dwh_timeout"].default)
-    assert draining >= longest_attempt + cli.TQ_JOIN_TIMEOUT_SECS
+    assert int(draining) >= longest_attempt + cli.TQ_JOIN_TIMEOUT_SECS
 
 
 def test_escaping_exception_still_exits_immediately(exits: list[int], monkeypatch: pytest.MonkeyPatch):
