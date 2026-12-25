@@ -278,50 +278,69 @@ def test_analysis_counts_participants_absent_from_outcomes(test_assignments, tes
     assert sum(r.num_missing_values for r in bool_field_results.values()) == len(absent_ids)
 
 
+def _analyze_single_metric(
+    arms: list[str], *, values: list[float | None], clusters: list[str] | None = None
+) -> dict[str, ArmAnalysisResult]:
+    """Runs analyze_experiment on parallel per-participant lists with "control" as baseline.
+
+    Uses cluster-robust SEs when clusters are provided.
+    """
+    assignments = pd.DataFrame({"participant_id": [str(i) for i in range(len(arms))], "arm_id": arms})
+    if clusters is not None:
+        assignments["cluster_id"] = clusters
+    outcomes = [
+        ParticipantOutcome(participant_id=str(i), metric_values=[MetricValue(metric_name="m", metric_value=value)])
+        for i, value in enumerate(values)
+    ]
+    cluster_col = None if clusters is None else "cluster_id"
+    return analyze_experiment(assignments, outcomes, ["m"], baseline_arm_id="control", cluster_col=cluster_col)["m"]
+
+
+def _has_inference(result: ArmAnalysisResult) -> bool:
+    return all(
+        math.isfinite(v) for v in (result.std_error, result.t_stat, result.p_value, result.ci_lower, result.ci_upper)
+    )
+
+
+def _has_no_inference(result: ArmAnalysisResult) -> bool:
+    return all(
+        math.isnan(v) for v in (result.std_error, result.t_stat, result.p_value, result.ci_lower, result.ci_upper)
+    )
+
+
+def _has_mean_ci(result: ArmAnalysisResult) -> bool:
+    return math.isfinite(result.mean_ci_lower) and math.isfinite(result.mean_ci_upper)
+
+
+def _has_no_mean_ci(result: ArmAnalysisResult) -> bool:
+    return math.isnan(result.mean_ci_lower) and math.isnan(result.mean_ci_upper)
+
+
 def test_analysis_with_all_identical_outcomes_in_one_arm():
     """Identical treatment outcomes retain finite, zero-width mean confidence intervals."""
-    arm_a, arm_b = "a" * 32, "b" * 32
-    assignments = pd.DataFrame([{"participant_id": str(i), "arm_id": arm_a if i < 3 else arm_b} for i in range(7)])
-    # Baseline arm a: [1, 0, 0]; treatment arm b: all zeros.
-    outcomes = [
-        ParticipantOutcome(
-            participant_id=str(i),
-            metric_values=[MetricValue(metric_name="bool_field", metric_value=1 if i == 0 else 0)],
-        )
-        for i in range(7)
-    ]
+    # Baseline control: [1, 0, 0]; treatment: all zeros.
+    result = _analyze_single_metric(["control"] * 3 + ["treatment"] * 4, values=[1, 0, 0, 0, 0, 0, 0])
 
-    result = analyze_experiment(assignments, outcomes, ["bool_field"], baseline_arm_id=arm_a)
-
-    degenerate_results = result["bool_field"][arm_b]
+    degenerate_results = result["treatment"]
     # The arm mean is exactly zero, so the zero-variance CI collapses onto it.
     assert degenerate_results.mean_ci_lower == pytest.approx(0.0)
     assert degenerate_results.mean_ci_upper == pytest.approx(0.0)
-    assert math.isfinite(degenerate_results.mean_ci_lower)
-    assert math.isfinite(degenerate_results.mean_ci_upper)
+    assert _has_mean_ci(degenerate_results)
 
 
 def test_clustered_analysis_with_equal_control_cluster_means():
-    assignments = pd.DataFrame({
-        "participant_id": [str(i) for i in range(8)],
-        "arm_id": ["control"] * 4 + ["treatment"] * 4,
-        "cluster_id": ["a", "a", "b", "b", "c", "c", "d", "d"],
-    })
     # Control clusters both average 2 despite within-cluster variation; treatment averages 4 and 6.
-    outcomes = [
-        ParticipantOutcome(
-            participant_id=str(i),
-            metric_values=[MetricValue(metric_name="outcome", metric_value=value)],
-        )
-        for i, value in enumerate([1, 3, 0, 4, 3, 5, 5, 7])
-    ]
-    result = analyze_experiment(
-        assignments, outcomes, ["outcome"], cluster_col="cluster_id", baseline_arm_id="control"
-    )["outcome"]
+    result = _analyze_single_metric(
+        ["control"] * 4 + ["treatment"] * 4,
+        values=[1, 3, 0, 4, 3, 5, 5, 7],
+        clusters=["a", "a", "b", "b", "c", "c", "d", "d"],
+    )
 
     control, treatment = result["control"], result["treatment"]
     assert control.estimate == pytest.approx(2)
     assert control.std_error == pytest.approx(0, abs=1e-12)
+    assert math.isinf(control.t_stat) and control.t_stat > 0
+    assert control.p_value == 0
     assert control.ci_lower == pytest.approx(2)
     assert control.ci_upper == pytest.approx(2)
     assert control.mean_ci_lower == pytest.approx(2)
@@ -339,22 +358,11 @@ def test_clustered_analysis_with_equal_control_cluster_means():
 
 @pytest.mark.parametrize("clustered", [False, True])
 def test_zero_effect_with_zero_variance_keeps_inference_undefined(clustered):
-    assignments = pd.DataFrame({
-        "participant_id": [str(i) for i in range(8)],
-        "arm_id": ["control"] * 4 + ["treatment"] * 4,
-    })
-    if clustered:
-        assignments["cluster_id"] = ["a", "a", "b", "b", "c", "c", "d", "d"]
-    outcomes = [
-        ParticipantOutcome(
-            participant_id=str(i),
-            metric_values=[MetricValue(metric_name="outcome", metric_value=0)],
-        )
-        for i in range(8)
-    ]
-    result = analyze_experiment(
-        assignments, outcomes, ["outcome"], baseline_arm_id="control", cluster_col="cluster_id" if clustered else None
-    )["outcome"]
+    result = _analyze_single_metric(
+        ["control"] * 4 + ["treatment"] * 4,
+        values=[0] * 8,
+        clusters=["a", "a", "b", "b", "c", "c", "d", "d"] if clustered else None,
+    )
 
     assert set(result) == {"control", "treatment"}
     for arm in result.values():
@@ -366,27 +374,101 @@ def test_zero_effect_with_zero_variance_keeps_inference_undefined(clustered):
         assert math.isnan(arm.p_value)
 
 
-# HC1 and the residual scale divide by df_resid, which is 0 with one observation per arm.
-@pytest.mark.filterwarnings("ignore:divide by zero encountered in scalar divide:RuntimeWarning")
-@pytest.mark.filterwarnings("ignore:invalid value encountered in multiply:RuntimeWarning")
-def test_analysis_with_inestimable_variance_keeps_nan_mean_cis():
-    """With one observation per arm, HC1 variance and mean confidence intervals remain undefined."""
-    arm_a, arm_b = "a" * 32, "b" * 32
-    assignments = pd.DataFrame([{"participant_id": "0", "arm_id": arm_a}, {"participant_id": "1", "arm_id": arm_b}])
-    outcomes = [
-        ParticipantOutcome(
-            participant_id=str(i),
-            metric_values=[MetricValue(metric_name="bool_field", metric_value=i)],
-        )
-        for i in range(2)
-    ]
+# In each case, no arm has an estimable variance; fitting would hit zero residual df (HC1),
+# hit a degenerate cluster correction, or falsely report the arms as exact (SE 0).
+@pytest.mark.parametrize(
+    ("arms", "values", "clusters"),
+    [
+        pytest.param(["control", "treatment"], [1, 3], None, id="one-value-per-arm"),
+        pytest.param(["control", "treatment"], [1, 3], ["x", "y"], id="clustered-one-value-per-arm"),
+        pytest.param(["control"] * 2 + ["treatment"] * 2, [1, 2, 3, 4], ["x", "x", "y", "y"], id="one-cluster-per-arm"),
+        pytest.param(["control"] * 2 + ["treatment"] * 2, [1, 2, 3, 4], ["x"] * 4, id="one-cluster-overall"),
+    ],
+)
+def test_analysis_without_any_arm_variance_reports_only_point_estimates(arms, values, clusters):
+    result = _analyze_single_metric(arms, values=values, clusters=clusters)
 
-    result = analyze_experiment(assignments, outcomes, ["bool_field"], baseline_arm_id=arm_a)
+    control, treatment = result["control"], result["treatment"]
+    assert control.mean == pytest.approx(np.mean(values[: arms.count("control")]))
+    assert treatment.mean == pytest.approx(np.mean(values[arms.count("control") :]))
+    assert control.estimate == control.mean
+    assert treatment.estimate == pytest.approx(treatment.mean - control.mean)
+    for arm in (control, treatment):
+        assert _has_no_inference(arm)
+        assert _has_no_mean_ci(arm)
 
-    for arm_id in (arm_a, arm_b):
-        arm_results = result["bool_field"][arm_id]
-        assert math.isnan(arm_results.mean_ci_lower), arm_id
-        assert math.isnan(arm_results.mean_ci_upper), arm_id
+
+def test_analysis_with_only_the_baseline_observed_once():
+    result = _analyze_single_metric(["control", "treatment"], values=[2, None])
+
+    assert set(result) == {"control"}
+    assert result["control"].mean == result["control"].estimate == 2
+    assert _has_no_inference(result["control"])
+    assert _has_no_mean_ci(result["control"])
+
+
+@pytest.mark.parametrize(
+    "clusters",
+    [None, ["a", "b", "b", "c", "d", "d", "e"]],
+    ids=["hc1", "clustered"],
+)
+def test_analysis_with_a_single_value_treatment_arm(clusters):
+    """The single-value arm loses only its own inference; HC1 would have reported its mean as exact."""
+    arms = ["control"] * 3 + ["treatment"] * 3 + ["single"]
+    result = _analyze_single_metric(arms, values=[1, 2, 4, 2, 3, 5, 7], clusters=clusters)
+
+    for arm_id in ("control", "treatment"):
+        assert _has_inference(result[arm_id]), arm_id
+        assert _has_mean_ci(result[arm_id]), arm_id
+    single = result["single"]
+    assert single.mean == 7
+    assert single.estimate == pytest.approx(7 - result["control"].mean)
+    assert _has_no_inference(single)
+    assert _has_no_mean_ci(single)
+
+
+@pytest.mark.parametrize(
+    ("arms", "values", "clusters"),
+    [
+        pytest.param(["control"] + ["treatment"] * 3, [1, 2, 3, 5], None, id="hc1-one-value"),
+        pytest.param(
+            ["control"] * 2 + ["treatment"] * 4, [1, 2, 3, 5, 4, 6], ["x", "x", "y", "y", "z", "z"], id="one-cluster"
+        ),
+    ],
+)
+def test_analysis_with_a_baseline_without_variance(arms, values, clusters):
+    """Comparisons need the baseline's variance too, but the treatment arm's own mean stays estimable."""
+    result = _analyze_single_metric(arms, values=values, clusters=clusters)
+
+    control, treatment = result["control"], result["treatment"]
+    assert treatment.estimate == pytest.approx(treatment.mean - control.mean)
+    assert _has_no_inference(control)
+    assert _has_no_inference(treatment)
+    assert _has_no_mean_ci(control)
+    assert _has_mean_ci(treatment)
+
+
+def test_clustered_analysis_with_an_empty_treatment_arm():
+    """An arm without values is omitted from a clustered analysis, leaving the baseline's inference intact."""
+    arms = ["control"] * 4 + ["treatment"] * 2
+    result = _analyze_single_metric(arms, values=[1, 2, 3, 5, None, None], clusters=["w", "w", "x", "x", "y", "z"])
+
+    assert set(result) == {"control"}
+    assert _has_inference(result["control"])
+    assert _has_mean_ci(result["control"])
+
+
+def test_clustered_analysis_with_an_empty_baseline_arm():
+    """Without baseline values, a clustered analysis reports only the other arm's mean and its interval."""
+    arms = ["control"] * 2 + ["treatment"] * 4
+    result = _analyze_single_metric(arms, values=[None, None, 1, 2, 3, 5], clusters=["w", "x", "y", "y", "z", "z"])
+
+    assert set(result) == {"treatment"}
+    treatment = result["treatment"]
+    assert treatment.mean == pytest.approx(2.75)
+    assert math.isnan(treatment.estimate)
+    assert _has_no_inference(treatment)
+    assert _has_mean_ci(treatment)
 
 
 def test_analysis_with_multiple_metrics(test_assignments):
