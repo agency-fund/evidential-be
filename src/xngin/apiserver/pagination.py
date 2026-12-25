@@ -1,19 +1,39 @@
 """Cursor-based pagination utilities following Google AIP-158."""
 
-import base64
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import Query
+from chafernet import Context, InvalidTokenError
+from fastapi import Depends, Query, Request
+from fastapi.dependencies.utils import get_flat_dependant
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Select, and_, or_
 from sqlalchemy.sql.elements import SQLColumnExpression
 
+from xngin.apiserver import flags
+from xngin.apiserver.routers.auth.auth_dependencies import require_user_from_token
+from xngin.apiserver.routers.auth.token_cryptor import TokenCryptor
+from xngin.apiserver.sqla import tables
+
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 MAX_PAGE_TOKEN_AGE_SECONDS = 3 * 24 * 60 * 60
+PAGE_TOKEN_DOMAIN = "xngin-page-token.v1"  # noqa: S105
+PAGE_TOKEN_PREFIX = "xp_"  # noqa: S105
+# Query parameters that may change from one page to the next without invalidating the page token.
+PAGINATION_QUERY_PARAMETERS = frozenset({"page_size", "page_token", "skip"})
+
+# Page tokens share the session token keyset; their Context keeps them from being accepted as session tokens.
+_page_token_cryptor = TokenCryptor(
+    ttl=MAX_PAGE_TOKEN_AGE_SECONDS,
+    keyset_env_var=flags.ENV_SESSION_TOKEN_KEYSET,
+    local_keyset_filename=flags.SESSION_TOKEN_LOCAL_KEYSET_FILE,
+    prefix=PAGE_TOKEN_PREFIX,
+)
 
 
 class InvalidPageTokenError(Exception):
@@ -23,15 +43,46 @@ class InvalidPageTokenError(Exception):
         super().__init__(message)
 
 
+def page_token_context(route_name: str, user_id: str, parameters: Mapping[str, Sequence[str]]) -> Context:
+    """Returns the Context that binds page tokens to the request that they were issued for.
+
+    A token is accepted only by the same route and user, and only with the same values of every parameter that
+    decides which rows the result contains. That is every path parameter and declared query parameter except
+    page_token, page_size, and skip. Those three only choose where to read within the result, so a client may change
+    them between pages. Binding the rest keeps a token's cursor from being applied to a different result, where it
+    could expose rows the original request would not have returned. Repeated values may be given in any order.
+    """
+    canonical = json.dumps(
+        {name: sorted(values) for name, values in parameters.items()}, sort_keys=True, separators=(",", ":")
+    )
+    return Context(PAGE_TOKEN_DOMAIN, route_name.encode(), user_id.encode(), canonical.encode())
+
+
+def _bound_query_parameters(route: APIRoute) -> frozenset[str]:
+    """Returns the names of the query parameters that the route declares, other than the pagination parameters.
+
+    These come from the route as its router declares it, so a dependency that include_router() adds is not included.
+    """
+    declared = {param.alias for param in get_flat_dependant(route.dependant).query_params}
+    return frozenset(declared - PAGINATION_QUERY_PARAMETERS)
+
+
+def _request_parameters(request: Request, route: APIRoute) -> dict[str, list[str]]:
+    """Returns the request's path parameters and declared query parameters, as sent, keyed by kind and name.
+
+    Undeclared query parameters, such as a client's cache-busting parameter, are not included.
+    """
+    parameters = {f"path:{name}": [str(value)] for name, value in request.path_params.items()}
+    for name in _bound_query_parameters(route):
+        if values := request.query_params.getlist(name):
+            parameters[f"query:{name}"] = values
+    return parameters
+
+
 class PageCursor(BaseModel):
-    """The data encoded within an opaque page token."""
+    """The data encrypted within an opaque page token. The token itself carries the time it was issued."""
 
     model_config = ConfigDict(serialize_by_alias=True, extra="forbid", populate_by_name=True)
-    created_at: int = Field(
-        default_factory=lambda: int(datetime.now(UTC).timestamp()),
-        validation_alias="c",
-        serialization_alias="c",
-    )
     keys: list[Any] = Field(validation_alias="k", serialization_alias="k", min_length=1)
 
 
@@ -78,10 +129,11 @@ def _decode_bool(value: object) -> bool:
 
 @dataclass(frozen=True)
 class PaginationQuery:
-    """Describes the pagination request parameters."""
+    """Describes the pagination request parameters, and the context that the request's page tokens are bound to."""
 
     page_size: int
     page_token: str | None
+    context: Context
     skip: int = 0
 
 
@@ -92,6 +144,8 @@ def _make_pagination_query_params(
 ) -> Callable[..., PaginationQuery]:
     """Build a FastAPI dependency for cursor pagination with per-endpoint limits.
 
+    The dependency requires an authenticated user, and binds page tokens to the route's name, that user, and
+    the request's path parameters and declared query parameters other than the pagination parameters.
     Pass max_page_size=None to remove the upper bound entirely.
     """
     if max_page_size is not None and default_page_size > max_page_size:
@@ -101,6 +155,8 @@ def _make_pagination_query_params(
     size_query = Query(description="Maximum number of items to return per page.", ge=1, **limit)
 
     def dep(
+        request: Request,
+        user: Annotated[tables.User, Depends(require_user_from_token)],
         page_size: Annotated[int, size_query] = default_page_size,
         page_token: Annotated[
             str | None, Query(description="Token from a previous response to fetch the next page.")
@@ -113,7 +169,15 @@ def _make_pagination_query_params(
             ),
         ] = 0,
     ) -> PaginationQuery:
-        return PaginationQuery(page_size=page_size, page_token=page_token or None, skip=skip)
+        route = request.scope.get("route")
+        if not isinstance(route, APIRoute):
+            raise TypeError("Pagination is only supported on API routes.")
+        return PaginationQuery(
+            page_size=page_size,
+            page_token=page_token or None,
+            context=page_token_context(route.name, user.id, _request_parameters(request, route)),
+            skip=skip,
+        )
 
     return dep
 
@@ -193,27 +257,25 @@ class SortField:
         )
 
 
-def _encode_page_token(values: Sequence[Any]) -> str:
-    """Encode a cursor position as an opaque, URL-safe page token."""
+def _encode_page_token(values: Sequence[Any], context: Context) -> str:
+    """Encode a cursor position as an opaque, URL-safe, encrypted and authenticated page token."""
     cursor = PageCursor(keys=list(values))
-    return base64.urlsafe_b64encode(cursor.model_dump_json().encode()).decode()
+    return _page_token_cryptor.encrypt(cursor.model_dump_json(), context)
 
 
-def _decode_page_token(token: str) -> PageCursor:
+def _decode_page_token(token: str, context: Context) -> PageCursor:
     """Decode a page token into a PageCursor.
 
-    Raises InvalidPageTokenError if the token is malformed.
+    Raises InvalidPageTokenError if the token is malformed, was not issued for this context, or has expired.
     """
     try:
-        raw = base64.urlsafe_b64decode(token)
-        cursor = PageCursor.model_validate_json(raw)
+        raw = _page_token_cryptor.decrypt(token, context)
+    except InvalidTokenError as exc:
+        raise InvalidPageTokenError() from exc
+    try:
+        return PageCursor.model_validate_json(raw)
     except Exception as exc:
         raise InvalidPageTokenError() from exc
-    # TODO: Use chafernet to encrypt/decrypt page token and enforce timestamps.
-    now = int(datetime.now(UTC).timestamp())
-    if now - cursor.created_at > MAX_PAGE_TOKEN_AGE_SECONDS:
-        raise InvalidPageTokenError()
-    return cursor
 
 
 def paginate(
@@ -238,7 +300,7 @@ def paginate(
     query = query.order_by(None).order_by(*order_by)
 
     if pagination.page_token:
-        cursor = _decode_page_token(pagination.page_token)
+        cursor = _decode_page_token(pagination.page_token, pagination.context)
         if len(cursor.keys) != len(ordering):
             raise InvalidPageTokenError()
         try:
@@ -263,18 +325,18 @@ def paginate(
 
 def build_next_page_token(
     rows: list[Any],
-    page_size: int,
     ordering: Sequence[SortField],
+    pagination: PaginationQuery,
 ) -> tuple[list[Any], str]:
     """Given rows (possibly page_size+1 long), return (trimmed_rows, next_page_token).
 
     If len(rows) > page_size, trims to page_size and builds a token from the
     last included row. Otherwise returns "" indicating no more pages.
     """
-    if len(rows) > page_size:
-        rows = rows[:page_size]
+    if len(rows) > pagination.page_size:
+        rows = rows[: pagination.page_size]
         last = rows[-1]
         values = [field.encode(getattr(last, field.attr)) for field in ordering]
-        token = _encode_page_token(values)
+        token = _encode_page_token(values, pagination.context)
         return rows, token
     return rows, ""

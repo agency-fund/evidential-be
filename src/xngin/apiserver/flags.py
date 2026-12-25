@@ -43,6 +43,9 @@ DEVIDP_ENABLED = truthy_env(ENV_XNGIN_DEVIDP)
 # token_cryptor).
 ENV_SESSION_TOKEN_KEYSET = "XNGIN_SESSION_TOKEN_KEYSET"  # noqa: S105
 
+# Names the file containing a local keyset. This is only used in dev environments.
+SESSION_TOKEN_LOCAL_KEYSET_FILE = ".xngin_session_token_keyset"  # noqa: S105
+
 ALLOW_CONNECTING_TO_PRIVATE_IPS = truthy_env("ALLOW_CONNECTING_TO_PRIVATE_IPS")
 PUBLISH_ALL_DOCS = truthy_env("XNGIN_PUBLISH_ALL_DOCS")
 

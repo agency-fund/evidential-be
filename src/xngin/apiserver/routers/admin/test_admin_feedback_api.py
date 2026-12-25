@@ -5,6 +5,7 @@ All tests interact with the system exclusively through the AdminAPIClient. No di
 
 import pytest
 
+from xngin.apiserver import pagination
 from xngin.apiserver.routers.admin.admin_api_types import (
     AddMemberToOrganizationRequest,
     CreateFeedbackRequest,
@@ -12,7 +13,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     FeedbackSummary,
     UpdateFeedbackRequest,
 )
-from xngin.apiserver.routers.auth.auth_dependencies import UNPRIVILEGED_EMAIL, UNPRIVILEGED_EMAIL_2
+from xngin.apiserver.routers.auth.auth_dependencies import PRIVILEGED_EMAIL, UNPRIVILEGED_EMAIL, UNPRIVILEGED_EMAIL_2
 from xngin.apiserver.routers.common_enums import FeedbackTag
 from xngin.apiserver.testing.admin_api_client import AdminAPIClient
 from xngin.apiserver.testing.assertions import expect_status_code
@@ -235,3 +236,38 @@ def test_feedback_is_kept_when_its_author_is_deleted(
     assert kept.author_email is None
     assert kept.author_deleted is True
     aclient.delete_feedback(organization_id=org_id, feedback_id=fb.id)
+
+
+def test_list_feedback_binds_route_name_user_and_parameters(aclient: AdminAPIClient, monkeypatch: pytest.MonkeyPatch):
+    """Pins what the pagination dependency binds page tokens to when a request goes through the app's routing."""
+    caller_id = aclient.list_users(email_contains=PRIVILEGED_EMAIL).data.items[0].id
+    org_id = aclient.create_organizations(body=CreateOrganizationRequest(name="feedback-binding")).data.id
+    calls: list[tuple[str, str, dict[str, list[str]]]] = []
+    original = pagination.page_token_context
+
+    def spy(route_name, user_id, parameters):
+        calls.append((route_name, user_id, dict(parameters)))
+        return original(route_name, user_id, parameters)
+
+    monkeypatch.setattr(pagination, "page_token_context", spy)
+
+    response = aclient.client.get(
+        f"/v1/m/organizations/{org_id}/feedback",
+        params={"resolved": "false", "page_size": 5, "skip": 0, "_": "1"},
+    )
+    assert response.status_code == 200, response.text
+    response = aclient.client.get("/v1/m/feedback", params=[("tag", "bug"), ("organization_id", org_id)])
+    assert response.status_code == 200, response.text
+
+    assert calls == [
+        (
+            "list_organization_feedback",
+            caller_id,
+            {"path:organization_id": [org_id], "query:resolved": ["false"]},
+        ),
+        (
+            "list_all_feedback",
+            caller_id,
+            {"query:organization_id": [org_id], "query:tag": ["bug"]},
+        ),
+    ]
