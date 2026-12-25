@@ -3,6 +3,7 @@ import time
 
 import pytest
 import sqlalchemy
+from google.cloud import bigquery
 from sqlalchemy import text
 
 from xngin.apiserver import flags
@@ -17,8 +18,9 @@ from xngin.apiserver.exceptions_common import (
     LateValidationError,
 )
 from xngin.apiserver.routers.common_api_types import Filter, Relation
-from xngin.apiserver.settings import Dsn
+from xngin.apiserver.settings import BqDsn, Dsn, GcpServiceAccountFile
 from xngin.apiserver.testing.testing_dwh_def import TESTING_DWH_TABLE_NAME
+from xngin.ops.threads import timeout_thread
 
 
 @pytest.fixture(name="dwh_config")
@@ -394,3 +396,20 @@ def test_a_grant_hint_uses_a_schema_placeholder_even_with_a_single_search_path_s
         dwh.check_table_readable("participants")
     assert excinfo.value.table_name == "participants"
     assert excinfo.value.hint_command == f"GRANT SELECT ON <schema>.participants TO {restricted.user};"
+
+
+def test_bigquery_queries_get_the_time_left_as_job_timeout_and_a_bytes_billed_cap():
+    dsn = BqDsn(
+        driver="bigquery",
+        project_id="my-project",
+        dataset_id="my_dataset",
+        credentials=GcpServiceAccountFile(type="serviceaccountfile", path="/dev/null"),
+    )
+    with timeout_thread(seconds=5, name="test") as deadline:
+        # Not connected: BigQuery's options are built without touching the warehouse.
+        options = DwhSession(dsn, deadline, 5)._limit_next_query_blocking(12345)
+    job_config = options["job_config"]
+    assert isinstance(job_config, bigquery.QueryJobConfig)
+    # The client library returns job_timeout_ms as it serializes it, a string.
+    assert 0 < int(job_config.job_timeout_ms) <= 5000
+    assert job_config.maximum_bytes_billed == 12345

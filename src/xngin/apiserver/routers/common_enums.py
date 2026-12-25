@@ -58,7 +58,7 @@ class DataType(enum.StrEnum):
     # details) should also be updated to badge appropriately in the UI.
 
     @classmethod
-    def match(cls, value):
+    def match(cls, value) -> DataType:
         """Maps a Python or SQLAlchemy type or value's type to the corresponding DataType.
 
         Value may be a Python type or a SQLAlchemy type.
@@ -170,6 +170,25 @@ class DataType(enum.StrEnum):
             DataType.NUMERIC,
             DataType.BIGINT,
         }
+
+
+class NoSummaryReason(enum.StrEnum):
+    """Why a field has no summary.
+
+    - high_cardinality: the string field has too many distinct values to list.
+    - unsupported_type: the field's data type has no summary.
+    - timeout: computing the summary took too long.
+    - too_large: computing the summary would scan more data than allowed.
+    - empty: the table has no rows.
+    - disabled: the datasource has not enabled field summaries.
+    """
+
+    HIGH_CARDINALITY = "high_cardinality"
+    UNSUPPORTED_TYPE = "unsupported_type"
+    TIMEOUT = "timeout"
+    TOO_LARGE = "too_large"
+    EMPTY = "empty"
+    DISABLED = "disabled"
 
 
 class DataTypeStorageClass(enum.StrEnum):

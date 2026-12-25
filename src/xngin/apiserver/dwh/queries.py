@@ -1,31 +1,61 @@
-"""Aggregate queries behind DwhSession.get_raw_metric_stats and DwhSession.get_cluster_sufficient_stats.
+"""Aggregate queries behind DwhSession.get_raw_metric_stats, DwhSession.get_cluster_sufficient_stats, and
+DwhSession.summarize_field.
 
 The Session these take is DwhSession's own, handed over on its helper thread. Application code
 reaches these only through the DwhSession methods; tests call them directly with a test Session.
 """
 
-from collections.abc import Mapping, Sequence
+import math
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
+    Column,
+    ColumnElement,
+    Executable,
     Float,
     Integer,
     Label,
     Table,
+    case,
     cast,
     func,
+    literal,
     select,
 )
+from sqlalchemy.engine import Result
 from sqlalchemy.engine.row import RowMapping
 from sqlalchemy.orm import Session
 
+from xngin.apiserver.common_field_types import has_control_characters
 from xngin.apiserver.dwh.field_aliases import FieldAliases
 from xngin.apiserver.dwh.query_constructors import create_query_filters
-from xngin.apiserver.exceptions_common import LateValidationError
+from xngin.apiserver.exceptions_common import DwhColumnNotFoundError, LateValidationError
+from xngin.apiserver.routers.admin.admin_api_types import (
+    BooleanSummary,
+    ExemplarsSummary,
+    ExtentSummary,
+    FieldSummary,
+    FieldValueCount,
+    NoSummary,
+)
 from xngin.apiserver.routers.common_api_types import (
     DesignSpecMetricRequest,
     Filter,
 )
-from xngin.apiserver.routers.common_enums import MetricType
+from xngin.apiserver.routers.common_enums import DataType, MetricType, NoSummaryReason
+
+EXEMPLAR_DATA_TYPES = frozenset({DataType.CHARACTER_VARYING})
+EXTENT_DATA_TYPES = frozenset({
+    DataType.INTEGER,
+    DataType.DOUBLE_PRECISION,
+    DataType.NUMERIC,
+    DataType.BIGINT,
+    DataType.DATE,
+    DataType.TIMESTAMP_WITHOUT_TIMEZONE,
+})
 
 
 def get_raw_metric_stats(
@@ -122,3 +152,122 @@ def get_cluster_sufficient_stats(
         raise LateValidationError(f"No clusters found in column '{cluster_column_name}'")
 
     return results
+
+
+def find_field(sa_table: Table, field_name: str) -> Column:
+    """Returns the column of sa_table named field_name.
+
+    Raises:
+        DwhColumnNotFoundError: If the table has no such column, or the name has control characters.
+    """
+    column = sa_table.columns.get(field_name)
+    if column is None or has_control_characters(field_name):
+        raise DwhColumnNotFoundError(
+            f"The field '{field_name}' does not exist in the table '{sa_table.name}'.", table_name=sa_table.name
+        )
+    return column
+
+
+def summarize_field(
+    session: Session,
+    column: Column,
+    data_type: DataType,
+    *,
+    max_exemplars: int,
+    max_distinct: int,
+    query_options: Callable[[], Mapping[str, Any]] = dict,
+) -> FieldSummary:
+    """Summarizes the values of column as hints for building filters.
+
+    query_options is called before each query and returns its execution options.
+    """
+
+    def execute(stmt: Executable) -> Result:
+        return session.execute(stmt, execution_options=query_options())
+
+    if data_type in EXEMPLAR_DATA_TYPES:
+        return _summarize_exemplars(execute, column, max_exemplars=max_exemplars, max_distinct=max_distinct)
+    if data_type in EXTENT_DATA_TYPES:
+        # psycopg cannot decode Postgres dates that Python cannot represent, such as infinity.
+        is_postgres = session.get_bind().dialect.name == "postgresql"
+        return _summarize_extent(execute, column, data_type, check_date_range=is_postgres)
+    if data_type == DataType.BOOLEAN:
+        return _summarize_boolean(execute, column)
+    return NoSummary(reason=NoSummaryReason.UNSUPPORTED_TYPE)
+
+
+def _summarize_exemplars(
+    execute: Callable[[Executable], Result], column: Column, *, max_exemplars: int, max_distinct: int
+) -> FieldSummary:
+    # Postgres has no approximate distinct count. Counting a DISTINCT limited to max_distinct + 1 rows is portable,
+    # and exact up to the cutoff.
+    capped_distinct = select(column).where(column.is_not(None)).distinct().limit(max_distinct + 1).subquery()
+    n_distinct = execute(select(func.count()).select_from(capped_distinct)).scalar_one()
+    if n_distinct == 0:
+        if execute(select(literal(1)).select_from(column.table).limit(1)).first() is None:
+            return NoSummary(reason=NoSummaryReason.EMPTY)
+        return ExemplarsSummary(values=[], truncated=False, approx_distinct=0)
+    if n_distinct > max_distinct:
+        return NoSummary(reason=NoSummaryReason.HIGH_CARDINALITY)
+
+    # Not labeled: ordering by a label is ambiguous when the field has the same name.
+    rows = execute(
+        select(column, func.count())
+        .where(column.is_not(None))
+        .group_by(column)
+        .order_by(func.count().desc(), column)
+        .limit(max_exemplars)
+    ).all()
+    values = [FieldValueCount(value=str(value), count=count) for value, count in rows]
+    return ExemplarsSummary(values=values, truncated=n_distinct > len(values), approx_distinct=n_distinct)
+
+
+def _summarize_extent(
+    execute: Callable[[Executable], Result], column: Column, data_type: DataType, *, check_date_range: bool
+) -> FieldSummary:
+    lowest: ColumnElement = func.min(column)
+    highest: ColumnElement = func.max(column)
+    if check_date_range and data_type in {DataType.DATE, DataType.TIMESTAMP_WITHOUT_TIMEZONE}:
+        python_type = date if data_type == DataType.DATE else datetime
+        lowest, highest = (
+            case((bound.between(python_type.min, python_type.max), bound)) for bound in (lowest, highest)
+        )
+    n_rows, n_values, min_, max_ = execute(select(func.count(), func.count(column), lowest, highest)).one()
+    if n_rows == 0:
+        return NoSummary(reason=NoSummaryReason.EMPTY)
+    return ExtentSummary(
+        min=_extent_value(min_, data_type),
+        max=_extent_value(max_, data_type),
+        null_count=n_rows - n_values,
+    )
+
+
+def _summarize_boolean(execute: Callable[[Executable], Result], column: Column) -> FieldSummary:
+    counts: dict[bool | None, int] = {
+        value: count for value, count in execute(select(column, func.count()).group_by(column))
+    }
+    if not counts:
+        return NoSummary(reason=NoSummaryReason.EMPTY)
+    return BooleanSummary(
+        true_count=counts.get(True, 0), false_count=counts.get(False, 0), null_count=counts.get(None, 0)
+    )
+
+
+def _extent_value(value: object, data_type: DataType) -> int | float | str | None:
+    """Converts a min or max to its JSON form, as described on ExtentValue."""
+    if value is None or isinstance(value, str):
+        # Google Sheets data sources may return dates as strings.
+        return value
+    if isinstance(value, date):  # Includes datetime.
+        return value.isoformat()
+    if isinstance(value, (int, float, Decimal)):
+        match data_type:
+            case DataType.BIGINT:
+                return str(int(value))
+            case DataType.INTEGER:
+                return int(value)
+            case _:
+                # Postgres double precision and numeric allow NaN and Infinity, which JSON cannot represent.
+                as_float = float(value)
+                return as_float if math.isfinite(as_float) else None
+    raise TypeError(f"Unexpected {type(value).__name__} value for a {data_type} field.")
