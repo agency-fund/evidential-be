@@ -51,6 +51,9 @@ def page_token_context(route_name: str, user_id: str, parameters: Mapping[str, S
     page_token, page_size, and skip. Those three only choose where to read within the result, so a client may change
     them between pages. Binding the rest keeps a token's cursor from being applied to a different result, where it
     could expose rows the original request would not have returned. Repeated values may be given in any order.
+
+    Declared query parameters are compared as sent: omitting a parameter and sending its default value are different
+    requests, so a token issued for one is rejected by the other.
     """
     canonical = json.dumps(
         {name: sorted(values) for name, values in parameters.items()}, sort_keys=True, separators=(",", ":")
