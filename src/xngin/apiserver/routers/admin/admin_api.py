@@ -390,7 +390,7 @@ def list_users(
     ]
     stmt = paginate(stmt, ordering, pagination)
     rows = list(session.scalars(stmt))
-    rows, next_page_token = build_next_page_token(rows, pagination.page_size, ordering)
+    rows, next_page_token = build_next_page_token(rows, ordering, pagination)
 
     return ListUsersResponse(
         items=[
@@ -712,7 +712,7 @@ def list_snapshots(
     ]
     query = paginate(query, ordering, pagination)
     snapshots = list(session.scalars(query))
-    snapshots, next_page_token = build_next_page_token(snapshots, pagination.page_size, ordering)
+    snapshots, next_page_token = build_next_page_token(snapshots, ordering, pagination)
 
     latest_failure = session.scalar(
         select(tables.Snapshot.updated_at)
@@ -814,7 +814,7 @@ def list_organizations(
     ]
     stmt = paginate(stmt, ordering, pagination)
     rows = list(session.scalars(stmt))
-    rows, next_page_token = build_next_page_token(rows, pagination.page_size, ordering)
+    rows, next_page_token = build_next_page_token(rows, ordering, pagination)
 
     user_counts: dict[str, int] = {}
     experiment_counts: dict[str, int] = {}
@@ -997,7 +997,7 @@ def list_organization_events(
     ]
     stmt = paginate(stmt, ordering, pagination)
     events = list(session.scalars(stmt))
-    events, next_page_token = build_next_page_token(events, pagination.page_size, ordering)
+    events, next_page_token = build_next_page_token(events, ordering, pagination)
 
     event_summaries = convert_events_to_eventsummaries(events)
     return ListOrganizationEventsResponse(items=event_summaries, next_page_token=next_page_token)
@@ -1069,7 +1069,7 @@ def _list_feedback(
     stmt = stmt.options(selectinload(tables.Feedback.user), selectinload(tables.Feedback.organization))
     stmt = paginate(stmt, FEEDBACK_ORDERING, pagination)
     rows = list(session.scalars(stmt))
-    rows, next_page_token = build_next_page_token(rows, pagination.page_size, FEEDBACK_ORDERING)
+    rows, next_page_token = build_next_page_token(rows, FEEDBACK_ORDERING, pagination)
     return ListFeedbackResponse(
         items=[convert_feedback_to_summary(fb) for fb in rows],
         next_page_token=next_page_token,

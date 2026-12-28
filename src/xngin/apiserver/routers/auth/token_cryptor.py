@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from chafernet import Chafernet, InvalidTokenError, Keyset
+from chafernet import Chafernet, Context, InvalidTokenError, Keyset
 
 LOCAL_KEYSET_SENTINEL = "local"
 
@@ -56,10 +56,10 @@ class TokenCryptor:
         """Raises TokenCryptorMisconfiguredError unless the keyset is present and valid."""
         self._new_keyset()
 
-    def encrypt(self, plaintext: bytes | str, aad: bytes) -> str:
+    def encrypt(self, plaintext: bytes | str, aad: bytes | Context) -> str:
         return self._prefix + self._instance.encrypt(plaintext, aad)
 
-    def decrypt(self, token: str, aad: bytes) -> bytes:
+    def decrypt(self, token: str, aad: bytes | Context) -> bytes:
         if not token.startswith(self._prefix):
             raise InvalidTokenError("token is missing its prefix")
         return self._instance.decrypt(token[len(self._prefix) :], self._ttl, aad)

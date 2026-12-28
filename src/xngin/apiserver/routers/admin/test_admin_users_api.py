@@ -5,7 +5,9 @@ All tests interact with the system exclusively through the AdminAPIClient. No di
 
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
+
+import pytest
 
 from xngin.apiserver.routers.admin.admin_api_types import (
     AddMemberToOrganizationRequest,
@@ -152,6 +154,42 @@ def test_list_users_pagination(aclient: AdminAPIClient):
     assert {f"page{i}@example.com" for i in range(3)}.issubset(seen)
     assert {PRIVILEGED_EMAIL, UNPRIVILEGED_EMAIL}.issubset(seen)
     assert pages_fetched >= 3
+
+
+def test_list_organizations_page_token_rejected_for_another_user(
+    aclient_unpriv: AdminAPIClient, aclient_unpriv_2: AdminAPIClient
+):
+    for name in ("token-owner-a", "token-owner-b"):
+        aclient_unpriv.create_organizations(body=CreateOrganizationRequest(name=name))
+    page = aclient_unpriv.list_organizations(page_size=1).data
+    assert page.next_page_token
+    assert aclient_unpriv.list_organizations(page_token=page.next_page_token).data.items
+    with expect_status_code(400, text="Invalid page_token"):
+        aclient_unpriv_2.list_organizations(page_token=page.next_page_token)
+
+
+@pytest.mark.parametrize(
+    argnames=("first_params", "next_params"),
+    ids=["default_added", "default_dropped"],
+    argvalues=[
+        ({}, {"scope": "all"}),
+        ({"scope": "all"}, {}),
+    ],
+)
+def test_list_users_page_token_distinguishes_omitted_and_explicit_defaults(
+    aclient: AdminAPIClient, first_params: dict[str, Any], next_params: dict[str, Any]
+):
+    """Page tokens are bound to query parameters as sent, even when both requests would select the same rows."""
+    org_id = aclient.create_organizations(body=CreateOrganizationRequest(name="token-defaults")).data.id
+    aclient.add_member_to_organization(
+        organization_id=org_id, body=AddMemberToOrganizationRequest(email="token-defaults@example.com")
+    )
+
+    page_token = aclient.list_users(page_size=1, **first_params).data.next_page_token
+    assert page_token
+    assert aclient.list_users(page_size=1, page_token=page_token, **first_params).data.items
+    with expect_status_code(400, text="Invalid page_token"):
+        aclient.list_users(page_size=1, page_token=page_token, **next_params)
 
 
 def test_list_users_sorted_by_email_asc(aclient: AdminAPIClient):

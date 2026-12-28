@@ -27,7 +27,6 @@ from xngin.apiserver.storage.bootstrap import create_entities_for_first_time_use
 
 # The length of time that a session token is considered valid.
 SESSION_TOKEN_LIFETIME = dt.timedelta(hours=12).seconds
-SESSION_TOKEN_LOCAL_KEYSET_FILE = ".xngin_session_token_keyset"  # noqa: S105
 SESSION_TOKEN_PREFIX = "xa_"  # noqa: S105
 SESSION_TOKEN_AAD_VERSION = "xngin-session-v1"  # noqa: S105
 
@@ -85,7 +84,7 @@ class SessionTokenCryptor:
         self._token_cryptor = TokenCryptor(
             ttl=SESSION_TOKEN_LIFETIME,
             keyset_env_var=flags.ENV_SESSION_TOKEN_KEYSET,
-            local_keyset_filename=SESSION_TOKEN_LOCAL_KEYSET_FILE,
+            local_keyset_filename=flags.SESSION_TOKEN_LOCAL_KEYSET_FILE,
             prefix=SESSION_TOKEN_PREFIX,
         )
         self._aad = session_token_aad()

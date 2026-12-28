@@ -98,7 +98,8 @@ def test_require_valid_session_token_missing_prefix():
     assert exc.value.status_code == 401
 
 
-def test_require_valid_session_token_misconfigured():
+def test_require_valid_session_token_misconfigured(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv(flags.ENV_SESSION_TOKEN_KEYSET)
     cryp = SessionTokenCryptor()
     with pytest.raises(TokenCryptorMisconfiguredError):
         require_valid_session_token(HTTPAuthorizationCredentials(scheme="Bearer", credentials="xa_abc"), cryp)

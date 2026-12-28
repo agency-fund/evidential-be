@@ -38,10 +38,13 @@ OIDC_CLAIM_MAP = os.environ.get(ENV_XNGIN_OIDC_CLAIM_MAP, "")
 ENV_XNGIN_DEVIDP = "XNGIN_DEVIDP"
 DEVIDP_ENABLED = truthy_env(ENV_XNGIN_DEVIDP)
 
-# XNGIN_SESSION_TOKEN_KEYSET contains a keyset for encrypting session tokens. This is generated using the
-# `xngin-cli create-nacl-keyset` command. If set to "local", we will read from a local file (see:
+# XNGIN_SESSION_TOKEN_KEYSET contains a keyset for encrypting session tokens and pagination tokens. This is generated
+# using the `xngin-cli create-nacl-keyset` command. If set to "local", we will read from a local file (see:
 # token_cryptor).
 ENV_SESSION_TOKEN_KEYSET = "XNGIN_SESSION_TOKEN_KEYSET"  # noqa: S105
+
+# Names the file containing a local keyset. This is only used in dev environments.
+SESSION_TOKEN_LOCAL_KEYSET_FILE = ".xngin_session_token_keyset"  # noqa: S105
 
 ALLOW_CONNECTING_TO_PRIVATE_IPS = truthy_env("ALLOW_CONNECTING_TO_PRIVATE_IPS")
 PUBLISH_ALL_DOCS = truthy_env("XNGIN_PUBLISH_ALL_DOCS")
