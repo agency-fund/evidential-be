@@ -1,5 +1,8 @@
+import logging
+
 import numpy as np
 from scipy.optimize import minimize
+from scipy.special import expit
 
 from xngin.apiserver.limits import TOP_TWO_BETA, TOP_TWO_MIN_ARMS
 from xngin.apiserver.routers.common_enums import (
@@ -210,6 +213,17 @@ def _update_arm_laplace(
     reward_likelihood : The likelihood function of the reward.
     prior_type : The prior type of the arm.
     """
+    num_dimensions = current_mu.shape[0]
+    num_rewards = rewards.shape[0]
+
+    if contexts is None:
+        contexts = np.ones((num_rewards, num_dimensions))
+    elif contexts.shape != (num_rewards, num_dimensions):
+        raise ValueError(
+            f"Context has unexpected dimensions: {contexts.shape}; expected {(num_rewards, num_dimensions)}"
+        )
+
+    prior_precision = np.linalg.inv(current_covariance)
 
     def objective(theta: np.ndarray) -> float:
         """
@@ -223,27 +237,47 @@ def _update_arm_laplace(
         log_prior = prior_type(theta, mu=current_mu, covariance=current_covariance)
 
         # Log likelihood
-        predicted = link_function(np.sum(theta)) if contexts is None else link_function(contexts @ theta)
+        predicted = link_function(contexts @ theta)
         log_likelihood = reward_likelihood(rewards, predicted)
 
         return float(-log_prior - log_likelihood)
 
-    num_dimensions = current_mu.shape[0]
-    num_rewards = rewards.shape[0]
+    # TODO: only works with sigmoid link functions
+    def gradient(theta: np.ndarray) -> np.ndarray:
+        """
+        Gradient of the objective function for the Laplace approximation.
 
-    if contexts is not None and contexts.shape != (num_rewards, num_dimensions):
-        raise ValueError(
-            f"Context has unexpected dimensions: {contexts.shape}; expected {(num_rewards, num_dimensions)}"
-        )
+        Parameters
+        ----------
+        theta : The parameters of the arm.
+        """
+        p = expit(contexts @ theta)
+        grad: np.ndarray = prior_precision @ (theta - current_mu) - contexts.T @ (rewards - p)
+        return grad
 
-    result = minimize(objective, x0=np.zeros_like(current_mu), method="L-BFGS-B")
+    # TODO: only works with sigmoid link functions
+    def hessian(theta: np.ndarray) -> np.ndarray:
+        """
+        Hessian of the objective function for the Laplace approximation.
+
+        Parameters
+        ----------
+        theta : The parameters of the arm.
+        """
+        p = expit(contexts @ theta)
+        hess: np.ndarray = prior_precision + contexts.T @ (contexts * (p * (1 - p))[:, None])
+        return hess
+
+    result = minimize(objective, x0=current_mu, method="Newton-CG", jac=gradient, hess=hessian)
+
+    # Fall back to current parameters if optimization fails
+    if not result.success:
+        logging.warning("Optimization did not converge successfully.")
+        return UpdateTypeNormal(mu=current_mu.tolist(), covariance=current_covariance.tolist())
+
     new_mu = result.x
-    hess_inv = result.hess_inv
-    if not hasattr(hess_inv, "todense"):
-        raise TypeError(f"unexpected type: {type(result.hess_inv)}")
-    covariance = hess_inv.todense()
-
-    new_covariance = 0.5 * (covariance + covariance.T)
+    hess_inv = np.linalg.inv(hessian(result.x))
+    new_covariance = 0.5 * (hess_inv + hess_inv.T)
     return UpdateTypeNormal(mu=new_mu.tolist(), covariance=new_covariance.tolist())
 
 

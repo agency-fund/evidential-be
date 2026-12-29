@@ -1,3 +1,6 @@
+import logging
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from pydantic import TypeAdapter
@@ -5,6 +8,7 @@ from pydantic import TypeAdapter
 from xngin.apiserver.limits import TOP_TWO_BETA, TOP_TWO_MIN_ARMS
 from xngin.apiserver.routers.common_api_types import DesignSpec
 from xngin.apiserver.routers.common_enums import (
+    ContextLinkFunctions,
     ExperimentState,
     ExperimentsType,
     LikelihoodTypes,
@@ -15,6 +19,7 @@ from xngin.apiserver.routers.experiments.test_experiments_common import make_cre
 from xngin.apiserver.sqla import tables
 from xngin.apiserver.storage.storage_format_converters import ExperimentStorageConverter
 from xngin.stats.bandit_sampling import (
+    _update_arm_laplace,  # noqa: PLC2701
     _update_arm_normal,  # noqa: PLC2701
     choose_arm,
     update_arm,
@@ -327,3 +332,60 @@ def test_update_arm_rejects_mismatched_outcomes_and_contexts():
     )
     with pytest.raises(ValueError, match="Number of context and outcome values do not match"):
         update_arm(experiment=experiment, arm_to_update=experiment.arms[0], outcomes=[1.0, 0.0], contexts=[[1.0]])
+
+
+def _laplace(
+    mu: np.ndarray, covariance: np.ndarray, rewards: np.ndarray, contexts: np.ndarray | None
+) -> tuple[np.ndarray, np.ndarray]:
+    result = _update_arm_laplace(
+        current_mu=mu,
+        current_covariance=covariance,
+        rewards=rewards,
+        contexts=contexts,
+        link_function=ContextLinkFunctions.LOGISTIC,
+        reward_likelihood=LikelihoodTypes.BERNOULLI,
+        prior_type=PriorTypes.NORMAL,
+    )
+    return np.asarray(result.mu), np.asarray(result.covariance)
+
+
+@pytest.mark.parametrize(
+    ("contexts", "rewards", "expected_mu", "expected_covariance"),
+    [
+        (
+            np.array([[1.0, 0.5], [1.0, -1.0], [1.0, 2.0], [1.0, 0.0], [1.0, -0.5], [1.0, 1.5]]),
+            np.array([1.0, 0.0, 1.0, 0.0, 0.0, 1.0]),
+            np.array([-0.230212218752, 1.106551641438]),
+            np.array([[0.478485936378, -0.068881711727], [-0.068881711727, 0.496392696291]]),
+        ),
+        (
+            None,
+            np.array([1.0, 1.0, 0.0, 1.0, 0.0, 1.0]),
+            np.array([0.253993428929, 0.253993428929]),
+            np.array([[0.631079073918, -0.368920926082], [-0.368920926082, 0.631079073918]]),
+        ),
+    ],
+)
+def test_laplace_contextual_matches_precomputed(contexts, rewards, expected_mu, expected_covariance):
+    """Expected values: posterior mode and inverse Hessian, computed with Newton's method outside this module."""
+    # contexts and rewards are now passed as parameters, no need to redefine them
+
+    mu, covariance = _laplace(np.zeros(2), np.eye(2), rewards, contexts)
+
+    np.testing.assert_allclose(mu, expected_mu, atol=1e-5)
+    np.testing.assert_allclose(covariance, expected_covariance, atol=1e-5)
+
+
+def test_laplace_falls_back_to_prior_when_optimizer_fails(monkeypatch, caplog):
+    prior_mu, prior_covariance = np.array([0.1, -0.3]), np.array([[1.0, 0.2], [0.2, 1.5]])
+    monkeypatch.setattr(
+        "xngin.stats.bandit_sampling.minimize",
+        lambda *args, **kwargs: SimpleNamespace(success=False, x=np.array([99.0, 99.0]), message="fake failure"),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        mu, covariance = _laplace(prior_mu, prior_covariance, np.array([1.0, 0.0]), np.ones((2, 2)))
+
+    np.testing.assert_array_equal(mu, prior_mu)
+    np.testing.assert_array_equal(covariance, prior_covariance)
+    assert "did not converge" in caplog.text
