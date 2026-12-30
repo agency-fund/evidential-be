@@ -20,6 +20,7 @@ from xngin.apiserver.routers.common_api_types import (
     PriorTypes,
     UpdateBanditArmOutcomeRequest,
 )
+from xngin.apiserver.routers.experiments.test_experiments_common import assert_bandit_arm_outcome_stats_match_draws
 from xngin.apiserver.sqla import tables
 from xngin.apiserver.testing.admin_api_client import AdminAPIClient
 from xngin.apiserver.testing.experiments_api_client import ExperimentsAPIClient
@@ -132,6 +133,31 @@ def test_autofail_eligibility_uses_window_boundary(
 
     assignments = read_assignments(eclient, testing_datasource, experiment_id, ("0", "1"))
     assert [(assignment.participant_id, assignment.outcome) for assignment in assignments] == [("0", None), ("1", 0.0)]
+
+
+def test_autofail_folds_autofailed_outcomes_into_arm_outcome_stats(
+    xngin_session: Session,
+    testing_datasource,
+    aclient: AdminAPIClient,
+    eclient: ExperimentsAPIClient,
+):
+    """Autofailed outcomes count toward the arms' outcome stats, alongside outcomes recorded through the API."""
+    participants = ("0", "1", "2", "3")
+    experiment_id = create_autofail_experiment(
+        aclient, eclient, testing_datasource, participants=participants, name="outcome stats"
+    )
+    eclient.update_bandit_arm_with_participant_outcome(
+        api_key=testing_datasource.key,
+        body=UpdateBanditArmOutcomeRequest(outcome=1.0),
+        experiment_id=experiment_id,
+        participant_id="0",
+    )
+    age_draws(xngin_session, experiment_id, hours=100)
+
+    assert commit_autofail_batch(experiment_id) == JobSucceeded()
+
+    stats = assert_bandit_arm_outcome_stats_match_draws(xngin_session, experiment_id)
+    assert sum(population for population, _, _ in stats.values()) == len(participants)
 
 
 def test_autofail_skips_draws_with_outcomes(

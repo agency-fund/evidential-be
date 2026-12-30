@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from deepdiff import DeepDiff
 from pydantic import HttpUrl, TypeAdapter
-from sqlalchemy import Boolean, Column, MetaData, String, Table, event, insert, select, update
+from sqlalchemy import Boolean, Column, MetaData, String, Table, event, func, insert, select, update
 from sqlalchemy.orm import Session
 
 from xngin.apiserver import database
@@ -74,6 +74,7 @@ from xngin.apiserver.routers.experiments.experiments_common import (
     make_sample_calls,
     make_schema_from_experiment,
     record_bandit_outcome_impl,
+    update_bandit_arm_outcome_stats_impl,
     update_bandit_arms_impl,
 )
 from xngin.apiserver.routers.experiments.experiments_common_csv import (
@@ -3282,6 +3283,79 @@ def test_update_bandit_arms_applies_cmab_contexts_in_one_batch(xngin_session, te
         np.testing.assert_allclose(np.asarray(arm.covariance), np.asarray(expected[arm.id].covariance))
         # The posterior has moved away from the initial prior.
         assert arm.mu != [arm.mu_init] * len(arm.mu)
+
+
+def read_bandit_arm_outcome_stats(xngin_session: Session, experiment_id: str) -> dict[str, tuple[int, float, float]]:
+    """Each of the experiment's arms that has outcome stats, as (population, mean_outcome, sum_squared_deviations)."""
+    stats = tables.BanditArmOutcomeStats
+    rows = xngin_session.execute(
+        select(stats.arm_id, stats.population, stats.mean_outcome, stats.sum_squared_deviations)
+        .join(tables.Arm, tables.Arm.id == stats.arm_id)
+        .where(tables.Arm.experiment_id == experiment_id)
+    ).all()
+    return {arm_id: (population, mean, ssd) for arm_id, population, mean, ssd in rows}
+
+
+def assert_bandit_arm_outcome_stats_match_draws(
+    xngin_session: Session, experiment_id: str
+) -> dict[str, tuple[int, float, float]]:
+    """Each arm's running outcome stats equal the same statistics computed from its draws in one pass."""
+    expected = {
+        arm_id: (n, mean, ssd)
+        for arm_id, n, mean, ssd in xngin_session.execute(
+            select(
+                tables.Draw.arm_id,
+                func.count(tables.Draw.outcome),
+                func.avg(tables.Draw.outcome),
+                func.var_pop(tables.Draw.outcome) * func.count(tables.Draw.outcome),
+            )
+            .where(tables.Draw.experiment_id == experiment_id, tables.Draw.outcome.is_not(None))
+            .group_by(tables.Draw.arm_id)
+        ).all()
+    }
+    actual = read_bandit_arm_outcome_stats(xngin_session, experiment_id)
+    assert actual.keys() == expected.keys()
+    for arm_id, (n, mean, ssd) in expected.items():
+        assert actual[arm_id] == (n, pytest.approx(mean), pytest.approx(ssd, abs=1e-9))
+    return actual
+
+
+def test_update_bandit_arm_outcome_stats_first_outcome_starts_the_stats(xngin_session, testing_datasource):
+    experiment = insert_experiment_and_arms(
+        xngin_session, testing_datasource.ds, experiment_type=ExperimentsType.MAB_ONLINE
+    )
+    arm = experiment.arms[0]
+
+    update_bandit_arm_outcome_stats_impl(xngin_session, arm.id, 4.5)
+    xngin_session.commit()
+
+    assert read_bandit_arm_outcome_stats(xngin_session, experiment.id) == {arm.id: (1, 4.5, 0.0)}
+
+
+def test_update_bandit_arm_outcome_stats_matches_batch_statistics(xngin_session, testing_datasource):
+    """Folding outcomes in one at a time gives each arm the count, mean, and sample SD of all its outcomes."""
+    experiment = insert_experiment_and_arms(
+        xngin_session, testing_datasource.ds, experiment_type=ExperimentsType.MAB_ONLINE
+    )
+    first_arm, second_arm = experiment.arms[0], experiment.arms[1]
+    outcomes = {
+        first_arm.id: [2.0, -1.5, 7.25, 0.0, 3.5],
+        # A large offset with a small spread, where a sum-of-squares formula loses precision.
+        second_arm.id: [1e6 + 0.1, 1e6 + 0.2, 1e6 + 0.4],
+    }
+    for arm_id, values in outcomes.items():
+        for value in values:
+            update_bandit_arm_outcome_stats_impl(xngin_session, arm_id, value)
+    xngin_session.commit()
+
+    stats = read_bandit_arm_outcome_stats(xngin_session, experiment.id)
+    assert stats.keys() == outcomes.keys()
+    for arm_id, values in outcomes.items():
+        population, mean, ssd = stats[arm_id]
+        assert population == len(values)
+        assert mean == pytest.approx(np.mean(values))
+        assert ssd == pytest.approx(np.sum((np.asarray(values) - np.mean(values)) ** 2))
+        assert np.sqrt(ssd / (population - 1)) == pytest.approx(np.std(values, ddof=1))
 
 
 def _record_outcomes_on_arm(
