@@ -8,7 +8,10 @@ from sqlalchemy import ColumnElement, and_
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from xngin.apiserver.exceptions_common import LateValidationError
-from xngin.apiserver.routers.experiments.experiments_common import record_bandit_outcome_impl
+from xngin.apiserver.routers.experiments.experiments_common import (
+    record_bandit_outcome_impl,
+    update_bandit_arm_outcome_stats_impl,
+)
 from xngin.apiserver.sqla import tables
 
 
@@ -56,12 +59,17 @@ def apply_outcomes(
             continue
         with logger.contextualize(participant_id=outcome.participant_id):
             try:
-                record_bandit_outcome_impl(
+                arm_id = record_bandit_outcome_impl(
                     xngin_session=session,
                     experiment=experiment,
                     participant_id=outcome.participant_id,
                     outcome=outcome.value,
                     autofailed_outcome=outcome.autofailed,
+                )
+                update_bandit_arm_outcome_stats_impl(
+                    xngin_session=session,
+                    arm_id=arm_id,
+                    outcome=outcome.value,
                 )
             except LateValidationError as exc:
                 if not skip_invalid:

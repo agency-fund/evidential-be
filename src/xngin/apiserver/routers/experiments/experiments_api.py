@@ -50,6 +50,7 @@ from xngin.apiserver.routers.experiments.experiments_common import (
     get_existing_assignment_for_participant,
     get_or_create_assignment_for_participant,
     record_bandit_outcome_impl,
+    update_bandit_arm_outcome_stats_impl,
     update_bandit_arms_impl,
 )
 from xngin.apiserver.routers.experiments.experiments_common_csv import (
@@ -408,6 +409,12 @@ def update_bandit_arm_with_participant_outcome(
         xngin_session=session,
         experiment=experiment,
         participant_id=participant_id,
+        outcome=body.outcome,
+    )
+    # Update the arm's outcome stats
+    update_bandit_arm_outcome_stats_impl(
+        xngin_session=session,
+        arm_id=arm_id,
         outcome=body.outcome,
     )
     session.commit()

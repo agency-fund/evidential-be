@@ -1034,7 +1034,9 @@ def create_assignment_for_participant(
             .values(arm_id=chosen_arm.id, population=1)
             .on_conflict_do_update(
                 index_elements=[tables.ArmStats.arm_id],
-                set_={"population": tables.ArmStats.population + 1},
+                set_={
+                    "population": tables.ArmStats.population + 1,
+                },
             )
         )
         xngin_session.execute(stmt)
@@ -1274,6 +1276,34 @@ def record_bandit_outcome_impl(
             f"Participant '{participant_id}' already has a recorded outcome for this experiment.",
         )
     return arm_id
+
+
+def update_bandit_arm_outcome_stats_impl(xngin_session: Session, arm_id: str, outcome: float) -> None:
+    """Update the arm's stats in BanditArmOutcomeStats table."""
+
+    stmt = (
+        pg_insert(tables.BanditArmOutcomeStats)
+        .values(arm_id=arm_id, population=1, mean_outcome=outcome, sum_squared_deviations=0.0)
+        .on_conflict_do_update(
+            index_elements=[tables.BanditArmOutcomeStats.arm_id],
+            set_={
+                "population": tables.BanditArmOutcomeStats.population + 1,
+                "mean_outcome": tables.BanditArmOutcomeStats.mean_outcome
+                + (outcome - tables.BanditArmOutcomeStats.mean_outcome) / (tables.BanditArmOutcomeStats.population + 1),
+                "sum_squared_deviations": tables.BanditArmOutcomeStats.sum_squared_deviations
+                + (outcome - tables.BanditArmOutcomeStats.mean_outcome)
+                * (
+                    outcome
+                    - (
+                        tables.BanditArmOutcomeStats.mean_outcome
+                        + (outcome - tables.BanditArmOutcomeStats.mean_outcome)
+                        / (tables.BanditArmOutcomeStats.population + 1)
+                    )
+                ),
+            },
+        )
+    )
+    xngin_session.execute(stmt)
 
 
 def update_bandit_arms_impl(
