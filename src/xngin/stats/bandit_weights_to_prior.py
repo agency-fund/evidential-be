@@ -59,7 +59,7 @@ def bandit_weights_to_beta_prior(expected_probabilities: np.ndarray) -> tuple[np
             / (normalized_expected_probabilities.min() + 1e-4)
         )
         < 1e-2
-    ).all():
+    ):
         return np.ones_like(normalized_expected_probabilities), np.ones_like(normalized_expected_probabilities)
 
     regularization = 1.0 / (10 * (normalized_expected_probabilities.min() + 1e-4))
