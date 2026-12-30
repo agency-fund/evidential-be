@@ -99,7 +99,7 @@
 | src/xngin/apiserver/worker/tq/task\_queue\_thread.py                               |       30 |        1 |     97% |        57 |
 | src/xngin/apiserver/worker/tq/test\_tq.py                                          |      242 |        2 |     99% |  103, 118 |
 | src/xngin/apiserver/worker/tq/tq\_test\_support.py                                 |       48 |        5 |     90% |27-28, 46, 48, 70 |
-| src/xngin/cli/commands/create\_testing\_dwh.py                                     |      259 |       71 |     73% |76, 112, 123, 178, 229, 250-260, 264-269, 286-287, 291-292, 296-331, 336-344, 349, 358-387, 537, 540-541, 571, 579, 585 |
+| src/xngin/cli/commands/create\_testing\_dwh.py                                     |      260 |       70 |     73% |76, 112, 123, 178, 230, 251-261, 265-270, 287-288, 292-293, 297-332, 337-345, 359-388, 538, 541-542, 572, 580, 586 |
 | src/xngin/cli/commands/databases.py                                                |      103 |       60 |     42% |42-54, 59-63, 68-85, 94-117, 132-139, 144-154, 169-180 |
 | src/xngin/cli/commands/test\_create\_testing\_dwh\_bigquery.py                     |       34 |       17 |     50% |31-40, 46-62 |
 | src/xngin/cli/common.py                                                            |       42 |        4 |     90% |34-35, 64, 67 |
@@ -123,7 +123,7 @@
 | src/xngin/xsecrets/secretservice.py                                                |       64 |        7 |     89% |37, 45-46, 51-52, 104, 126 |
 | src/xngin/xsecrets/test\_gcp\_kms\_provider.py                                     |      103 |       26 |     75% |40-42, 170-175, 182-189, 195-199, 206, 213-224 |
 | src/xngin/xsecrets/test\_nacl\_provider.py                                         |       48 |        1 |     98% |        25 |
-| **TOTAL**                                                                          | **26195** | **1267** | **95%** |           |
+| **TOTAL**                                                                          | **26198** | **1266** | **95%** |           |
 
 142 files skipped due to complete coverage.
 
