@@ -1009,8 +1009,7 @@ def main(
         writer.writerow(row)
 
     csv_bytes = buf.getvalue().encode("utf-8")
-    cctx = zstd.ZstdCompressor(level=19)
-    compressed = cctx.compress(csv_bytes)
+    compressed = zstd.compress(csv_bytes, level=19)
     csv_path.write_bytes(compressed)
     print(f"  Uncompressed: {len(csv_bytes):,} bytes")
     print(f"  Compressed:   {len(compressed):,} bytes")
