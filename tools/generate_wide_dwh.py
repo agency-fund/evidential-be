@@ -2,8 +2,8 @@
 # /// script
 # requires-python = ">=3.14"
 # dependencies = [
-#     "numpy==2.2.3",
-#     "typer==0.15.1",
+#     "numpy==2.5.5",
+#     "typer==0.26.7",
 # ]
 # ///
 """Generates a wide (500-column) test data warehouse for testing UI behavior with many columns.
@@ -12,6 +12,7 @@ Outputs:
   - src/xngin/apiserver/testdata/wide_dwh.csv.zst  (compressed CSV data)
   - src/xngin/apiserver/testdata/wide_dwh.postgres.ddl
   - src/xngin/apiserver/testdata/wide_dwh.redshift.ddl
+  - src/xngin/apiserver/testdata/wide_dwh.bigquery.ddl
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ import numpy as np
 import typer
 
 # ---------------------------------------------------------------------------
-# Type system: maps our column types to Postgres and Redshift
+# Type system: maps our column types to Postgres, Redshift and BigQuery
 # ---------------------------------------------------------------------------
 
 PG_TYPES = {
@@ -48,11 +49,25 @@ RS_TYPES = {
     "UUID": "CHAR(36)",  # Redshift has no native UUID type
 }
 
+# These match the choices explained in testing_dwh.bigquery.ddl.
+BQ_TYPES = {
+    "BIGINT": "INT64",
+    "INTEGER": "INT64",
+    "BOOLEAN": "BOOL",
+    "VARCHAR": "STRING",
+    "DECIMAL": "BIGNUMERIC",
+    "DOUBLE": "FLOAT64",
+    "DATE": "DATE",
+    "TIMESTAMP": "DATETIME",
+    "TIMESTAMPTZ": "TIMESTAMP",
+    "UUID": "STRING",
+}
+
 
 @dataclass
 class ColSpec:
     name: str
-    pg_type: str  # key into PG_TYPES and RS_TYPES
+    pg_type: str  # key into PG_TYPES, RS_TYPES and BQ_TYPES
     nullable: bool
     is_unique_id: bool = False
     is_filter: bool = False
@@ -909,10 +924,25 @@ TESTDATA_DIR = REPO_ROOT / "src" / "xngin" / "apiserver" / "testdata"
 app = typer.Typer()
 
 
+def write_ddl(cols: list[ColSpec], flavor: str, types: dict[str, str], *, primary_key: bool = False) -> None:
+    path = TESTDATA_DIR / f"wide_dwh.{flavor}.ddl"
+    print(f"Writing {path}...")
+    lines = []
+    for col in cols:
+        line = f"  {col.name} {types[col.pg_type]}"
+        if primary_key and col.is_unique_id:
+            line += " PRIMARY KEY"
+        if not col.nullable:
+            line += " NOT NULL"
+        lines.append(line)
+    path.write_text("CREATE TABLE {{table_name}} (\n" + ",\n".join(lines) + "\n);\n")
+
+
 @app.command()
 def main(
     nrows: int = typer.Option(1000, help="Number of rows to generate."),
     seed: int = typer.Option(42, help="Random seed for reproducibility."),
+    ddl_only: bool = typer.Option(False, "--ddl-only", help="Write only the DDL files, leaving the CSV alone."),
 ):
     cols = build_column_specs()
     print(f"Defined {len(cols)} columns.")
@@ -921,6 +951,12 @@ def main(
     # Verify unique names
     names = [c.name for c in cols]
     assert len(names) == len(set(names)), f"Duplicate column names: {[n for n in names if names.count(n) > 1]}"
+
+    write_ddl(cols, "postgres", PG_TYPES, primary_key=True)
+    write_ddl(cols, "redshift", RS_TYPES)
+    write_ddl(cols, "bigquery", BQ_TYPES)
+    if ddl_only:
+        return
 
     rng = np.random.default_rng(seed)
 
@@ -978,41 +1014,6 @@ def main(
     csv_path.write_bytes(compressed)
     print(f"  Uncompressed: {len(csv_bytes):,} bytes")
     print(f"  Compressed:   {len(compressed):,} bytes")
-
-    # Write Postgres DDL
-    pg_ddl_path = TESTDATA_DIR / "wide_dwh.postgres.ddl"
-    print(f"Writing {pg_ddl_path}...")
-    pg_lines = []
-    for col in cols:
-        pg_type = PG_TYPES[col.pg_type]
-        extras = []
-        if col.is_unique_id:
-            extras.append("PRIMARY KEY")
-        if not col.nullable:
-            extras.append("NOT NULL")
-        line = f"  {col.name} {pg_type}"
-        if extras:
-            line += " " + " ".join(extras)
-        pg_lines.append(line)
-    pg_ddl = "CREATE TABLE {{table_name}} (\n" + ",\n".join(pg_lines) + "\n);\n"
-    pg_ddl_path.write_text(pg_ddl)
-
-    # Write Redshift DDL
-    rs_ddl_path = TESTDATA_DIR / "wide_dwh.redshift.ddl"
-    print(f"Writing {rs_ddl_path}...")
-    rs_lines = []
-    for col in cols:
-        rs_type = RS_TYPES[col.pg_type]
-        extras = []
-        # Redshift: no PRIMARY KEY
-        if not col.nullable:
-            extras.append("NOT NULL")
-        line = f"  {col.name} {rs_type}"
-        if extras:
-            line += " " + " ".join(extras)
-        rs_lines.append(line)
-    rs_ddl = "CREATE TABLE {{table_name}} (\n" + ",\n".join(rs_lines) + "\n);\n"
-    rs_ddl_path.write_text(rs_ddl)
 
     print(f"\nDone! Generated {len(cols)} columns x {nrows} rows.")
 
