@@ -87,7 +87,7 @@ from xngin.stats.assignment import AssignmentResult
 from xngin.stats.bandit_analysis import analyze_experiment as analyze_bandit_experiment
 from xngin.stats.bandit_sampling import choose_arm as choose_bandit_arm
 from xngin.stats.bandit_sampling import update_arm as update_bandit_arm
-from xngin.stats.stats_errors import StatsAnalysisError, StatsNoParticipantsError
+from xngin.stats.stats_errors import LaplaceConvergenceError, StatsAnalysisError, StatsNoParticipantsError
 
 ASSIGNMENT_STREAM_FETCH_SIZE_ROWS = 16_384
 
@@ -1324,7 +1324,7 @@ def update_bandit_arms_impl(
             xngin_session, experiment.id, arm.id
         )
         try:
-            # Claim outcomes in nested session so we can rollback if update fails
+            # Claim outcomes in nested transaction so we can rollback if update fails
             with xngin_session.begin_nested():
                 outcomes, context_vals = _claim_outcomes_for_arm(
                     xngin_session,
@@ -1342,9 +1342,9 @@ def update_bandit_arms_impl(
                     contexts=context_vals,
                     from_initial_prior=from_initial_prior,
                 )
-        except RuntimeError as exc:
-            logger.opt(exception=exc).warning(
-                f"Update failed for arm {arm.id} of experiment {experiment.id}; its outcomes stay unapplied."
+        except LaplaceConvergenceError as exc:
+            logger.opt(exception=exc).error(
+                f"Update failed for arm {arm.id} of experiment {experiment.id}; its outcomes stayed unapplied."
             )
             continue
 

@@ -23,6 +23,7 @@ from xngin.stats.bandit_sampling import (
     choose_arm,
     update_arm,
 )
+from xngin.stats.stats_errors import LaplaceConvergenceError
 
 
 def make_experiment_table(
@@ -365,10 +366,8 @@ def _laplace(
         ),
     ],
 )
-def test_laplace_contextual_matches_precomputed(contexts, rewards, expected_mu, expected_covariance):
+def test_laplace_update_matches_precomputed(contexts, rewards, expected_mu, expected_covariance):
     """Expected values: posterior mode and inverse Hessian, computed with Newton's method outside this module."""
-    # contexts and rewards are now passed as parameters, no need to redefine them
-
     mu, covariance = _laplace(np.zeros(2), np.eye(2), rewards, contexts)
 
     np.testing.assert_allclose(mu, expected_mu, atol=1e-5)
@@ -382,5 +381,5 @@ def test_laplace_raises_when_optimizer_fails(monkeypatch):
         lambda *args, **kwargs: SimpleNamespace(success=False, x=np.array([99.0, 99.0]), message="fake failure"),
     )
 
-    with pytest.raises(RuntimeError, match="did not converge"):
+    with pytest.raises(LaplaceConvergenceError, match="did not converge"):
         _laplace(prior_mu, prior_covariance, np.array([1.0, 0.0]), np.ones((2, 2)))

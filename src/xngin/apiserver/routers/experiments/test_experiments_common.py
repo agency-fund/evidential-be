@@ -94,6 +94,7 @@ from xngin.apiserver.testing.helpers import RowProtocolMixin
 from xngin.apiserver.testing.testing_dwh_def import TESTING_DWH_TABLE_NAME
 from xngin.stats.assignment import AssignmentResult
 from xngin.stats.bandit_sampling import update_arm
+from xngin.stats.stats_errors import LaplaceConvergenceError
 
 
 def make_createexperimentrequest_json(
@@ -3433,7 +3434,7 @@ def test_update_bandit_arms_skips_an_arm_whose_fit_fails(xngin_session, testing_
 
     def update_or_fail(*, arm_to_update, **kwargs):
         if arm_to_update.id == failing_arm.id:
-            raise RuntimeError("Optimization did not converge successfully.")
+            raise LaplaceConvergenceError("Optimization did not converge successfully.")
         return update_arm(arm_to_update=arm_to_update, **kwargs)
 
     with monkeypatch.context() as m:

@@ -58,3 +58,11 @@ class StatsNoParticipantsError(StatsAnalysisError):
 
     def __init__(self):
         super().__init__("No participants found for experiment.")
+
+
+class LaplaceConvergenceError(StatsError):
+    """Errors arising from convergence issues in the Laplace approximation."""
+
+    @property
+    def type(self):
+        return "laplace convergence"

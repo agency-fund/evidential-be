@@ -13,6 +13,7 @@ from xngin.apiserver.routers.common_enums import (
     UpdateTypeNormal,
 )
 from xngin.apiserver.sqla import tables
+from xngin.stats.stats_errors import LaplaceConvergenceError
 
 
 # ------------- Utilities for sampling and updating arms ----------------
@@ -200,6 +201,9 @@ def _update_arm_laplace(
     """
     Update the mean and covariance using the Laplace approximation.
 
+    Raises a ValueError if the link function is not logistic.
+    Raises a LaplaceConvergenceError if the optimizer fails to converge.
+
     Parameters
     ----------
     current_mu : The mean of the normal distribution (of size d, where d is the dimension
@@ -211,6 +215,9 @@ def _update_arm_laplace(
     reward_likelihood : The likelihood function of the reward.
     prior_type : The prior type of the arm.
     """
+    if link_function != ContextLinkFunctions.LOGISTIC:
+        raise ValueError("Currently only supports logistic link function.")
+
     num_dimensions = current_mu.shape[0]
     num_rewards = rewards.shape[0]
 
@@ -240,7 +247,6 @@ def _update_arm_laplace(
 
         return float(-log_prior - log_likelihood)
 
-    # TODO: only works with sigmoid link functions
     def gradient(theta: np.ndarray) -> np.ndarray:
         """
         Gradient of the objective function for the Laplace approximation.
@@ -253,7 +259,6 @@ def _update_arm_laplace(
         grad: np.ndarray = prior_precision @ (theta - current_mu) - contexts.T @ (rewards - p)
         return grad
 
-    # TODO: only works with sigmoid link functions
     def hessian(theta: np.ndarray) -> np.ndarray:
         """
         Hessian of the objective function for the Laplace approximation.
@@ -269,7 +274,7 @@ def _update_arm_laplace(
     result = minimize(objective, x0=current_mu, method="trust-exact", jac=gradient, hess=hessian)
 
     if not result.success:
-        raise RuntimeError("Optimization did not converge successfully.")
+        raise LaplaceConvergenceError("Optimization did not converge successfully.")
 
     new_mu = result.x
     hess_inv = np.linalg.inv(hessian(result.x))
@@ -356,6 +361,14 @@ def update_arm(
     """
     Update the arm parameters with a batch of outcomes, all applied at once.
 
+    Raises
+    ------
+    ValueError
+        If the number of context and outcome values do not match, and if the
+        link function is not logistic for contextual updates.
+    LaplaceConvergenceError
+        If the optimizer fails during the update for Normal priors.
+
     Parameters
     ----------
     experiment: The experiment data containing arms, prior type and reward
@@ -418,7 +431,7 @@ def update_arm(
                 llhood_sigma=llhood_sigma,
                 contexts=context_array,
             )
-        # TODO: currently only supports Bernoulli likelihood
+
         return _update_arm_laplace(
             current_mu=mu,
             current_covariance=covariance,
