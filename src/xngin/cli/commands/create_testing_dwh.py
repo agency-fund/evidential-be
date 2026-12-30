@@ -353,13 +353,7 @@ def _load_bigquery(source: _Source, dest: _Dest) -> None:
     table = f"{dest.url.database}.{dest.table_name}"
     ddl = _provided_ddl(source, "bigquery", f"`{table}`")
     if ddl is None:
-        if source.is_jsonl:
-            fail(f"Loading {source.path} into BigQuery requires a .bigquery.ddl file next to it.", code=2)
-        import pandas_gbq  # noqa: PLC0415
-
-        print("Loading using an inferred schema (warning: may lose fidelity!)...")
-        pandas_gbq.to_gbq(_read_csv(source), table, project_id=dest.url.host, if_exists="replace")
-        return
+        fail(f"Loading {source.path} into BigQuery requires a .bigquery.ddl file next to it.", code=2)
 
     from google.cloud import bigquery  # noqa: PLC0415
 
@@ -521,12 +515,10 @@ def create_testing_dwh(
     .{postgres|redshift}.ddl file in the same directory as the source CSV, or inferred via Pandas if
     that file does not exist.  The CSV file is parsed using their native server-side CSV parsers.
 
-    On BigQuery, the table DDL will be read from a .bigquery.ddl file in the same directory as the source CSV and the
-    CSV is parsed by a BigQuery load job against that schema. If that file does not exist, the CSV is parsed by Pandas
-    and the schema inferred by pandas-gbq (dates, timestamps and UUIDs become STRING; DECIMAL becomes FLOAT64).
+    On BigQuery, the table DDL is read from a .bigquery.ddl file in the same directory as the source CSV.
 
-    A newline-delimited JSON source (.jsonl or .jsonl.zst) can be loaded only into BigQuery, and requires the
-    .bigquery.ddl file. Unlike CSV, it can populate RECORD and REPEATED columns.
+    A newline-delimited JSON source (.jsonl or .jsonl.zst) can be loaded only into BigQuery. Unlike CSV, it can
+    populate RECORD and REPEATED columns.
 
     Postgres connections may be specified with postgresql://, postgresql+psycopg://, or postgresql+psycopg2:// prefixes.
 

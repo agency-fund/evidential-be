@@ -5,6 +5,7 @@ See test_create_testing_dwh_postgres.py and test_create_testing_dwh_bigquery.py 
 
 import csv
 import json
+import re
 from compression import zstd
 from pathlib import Path
 
@@ -48,12 +49,22 @@ def test_jsonl_is_refused_for_postgres(tmp_path: Path):
     assert exc.value.exit_code == 2
 
 
-def test_jsonl_requires_bigquery_ddl(tmp_path: Path):
-    src = tmp_path / "rows.jsonl.zst"
-    src.write_bytes(zstd.compress(b'{"id": 1}\n'))
+@pytest.mark.parametrize(("name", "content"), [("rows.jsonl.zst", b'{"id": 1}\n'), ("rows.csv.zst", b"id\n1\n")])
+def test_bigquery_requires_ddl(tmp_path: Path, name: str, content: bytes):
+    src = tmp_path / name
+    src.write_bytes(zstd.compress(content))
     with pytest.raises(typer.Exit) as exc:
         create_testing_dwh(dsn="bigquery://some-project/some_dataset", src=src, table_name="never_created")
     assert exc.value.exit_code == 2
+
+
+@pytest.mark.parametrize("flavor", ["postgres", "redshift", "bigquery"])
+def test_the_wide_ddl_matches_the_csv_header(flavor: str):
+    """BigQuery and Redshift load CSV columns by position, so the DDL must list them in the same order."""
+    with zstd.open(TESTDATA / "wide_dwh.csv.zst", "rt", encoding="utf-8") as f:
+        header = next(csv.reader(f))
+    ddl = (TESTDATA / f"wide_dwh.{flavor}.ddl").read_text()
+    assert re.findall(r"^  (\w+) ", ddl, re.MULTILINE) == header
 
 
 def test_the_stress_files_match_their_definitions():
