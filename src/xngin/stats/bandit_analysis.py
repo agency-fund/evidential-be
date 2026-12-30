@@ -162,7 +162,7 @@ def analyze_experiment(
                 )
                 (prior_pred_mean, prior_pred_stdev, prior_pred_ci_upper, prior_pred_ci_lower) = _analyze_normal(
                     np.array([arm.mu_init] * max(len(experiment.contexts), 1)),
-                    np.diag([arm.sigma_init] * max(len(experiment.contexts), 1)),
+                    np.diag([arm.sigma_init**2] * max(len(experiment.contexts), 1)),
                     outcome_std_dev,
                     context=np.array(context_vals) if context_vals else None,
                 )
@@ -181,7 +181,7 @@ def analyze_experiment(
                 )
                 (prior_pred_mean, prior_pred_stdev, prior_pred_ci_upper, prior_pred_ci_lower) = _analyze_normal_binary(
                     np.array([arm.mu_init] * max(len(experiment.contexts), 1)),
-                    np.diag([arm.sigma_init] * max(len(experiment.contexts), 1)),
+                    np.diag([arm.sigma_init**2] * max(len(experiment.contexts), 1)),
                     ContextLinkFunctions.LOGISTIC,
                     context=np.array(context_vals) if context_vals else None,
                     random_state=random_state,

@@ -1,5 +1,3 @@
-import logging
-
 import numpy as np
 from scipy.optimize import minimize
 from scipy.special import expit
@@ -268,12 +266,10 @@ def _update_arm_laplace(
         hess: np.ndarray = prior_precision + contexts.T @ (contexts * (p * (1 - p))[:, None])
         return hess
 
-    result = minimize(objective, x0=current_mu, method="Newton-CG", jac=gradient, hess=hessian)
+    result = minimize(objective, x0=current_mu, method="trust-exact", jac=gradient, hess=hessian)
 
-    # Fall back to current parameters if optimization fails
     if not result.success:
-        logging.warning("Optimization did not converge successfully.")
-        return UpdateTypeNormal(mu=current_mu.tolist(), covariance=current_covariance.tolist())
+        raise RuntimeError("Optimization did not converge successfully.")
 
     new_mu = result.x
     hess_inv = np.linalg.inv(hessian(result.x))
@@ -406,7 +402,7 @@ def update_arm(
                 raise ValueError("Arm must have mu_init and sigma_init parameters.")
             num_dimensions = len(arm_to_update.mu)
             mu = np.full(num_dimensions, arm_to_update.mu_init)
-            covariance = np.diag([arm_to_update.sigma_init] * num_dimensions)
+            covariance = np.diag([arm_to_update.sigma_init**2] * num_dimensions)
         else:
             mu = np.array(arm_to_update.mu)
             covariance = np.array(arm_to_update.covariance)
@@ -432,4 +428,5 @@ def update_arm(
             reward_likelihood=LikelihoodTypes(experiment.reward_type),
             prior_type=PriorTypes(experiment.prior_type),
         )
+
     raise ValueError("Unsupported prior type for arm update.")

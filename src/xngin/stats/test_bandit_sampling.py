@@ -1,4 +1,3 @@
-import logging
 from types import SimpleNamespace
 
 import numpy as np
@@ -376,16 +375,12 @@ def test_laplace_contextual_matches_precomputed(contexts, rewards, expected_mu, 
     np.testing.assert_allclose(covariance, expected_covariance, atol=1e-5)
 
 
-def test_laplace_falls_back_to_prior_when_optimizer_fails(monkeypatch, caplog):
+def test_laplace_raises_when_optimizer_fails(monkeypatch):
     prior_mu, prior_covariance = np.array([0.1, -0.3]), np.array([[1.0, 0.2], [0.2, 1.5]])
     monkeypatch.setattr(
         "xngin.stats.bandit_sampling.minimize",
         lambda *args, **kwargs: SimpleNamespace(success=False, x=np.array([99.0, 99.0]), message="fake failure"),
     )
 
-    with caplog.at_level(logging.WARNING):
-        mu, covariance = _laplace(prior_mu, prior_covariance, np.array([1.0, 0.0]), np.ones((2, 2)))
-
-    np.testing.assert_array_equal(mu, prior_mu)
-    np.testing.assert_array_equal(covariance, prior_covariance)
-    assert "did not converge" in caplog.text
+    with pytest.raises(RuntimeError, match="did not converge"):
+        _laplace(prior_mu, prior_covariance, np.array([1.0, 0.0]), np.ones((2, 2)))

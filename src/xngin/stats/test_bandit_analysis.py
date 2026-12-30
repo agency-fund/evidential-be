@@ -29,7 +29,7 @@ def test_mab_analysis(prior_type, reward_type):
             arm.mu_init = 0.0 + i
             arm.sigma_init = 1.0 * (i + 1)
             arm.mu = [arm.mu_init + (i + 2)]
-            arm.covariance = [[arm.sigma_init * (i + 2)]]
+            arm.covariance = [[(arm.sigma_init**2) * (i + 2)]]
         elif prior_type == PriorTypes.BETA:
             arm.alpha_init = 1.0 + i
             arm.beta_init = 1.0 + i
@@ -63,7 +63,7 @@ def test_cmab_analysis(prior_type, reward_type):
         arm.mu_init = 0.0 + i
         arm.sigma_init = 1.0 * (i + 1)
         arm.mu = [arm.mu_init + (i + 2)] * len(cmab_experiment.contexts)
-        arm.covariance = np.diag([arm.sigma_init * (i + 2)] * len(cmab_experiment.contexts)).tolist()
+        arm.covariance = np.diag([(arm.sigma_init**2) * (i + 2)] * len(cmab_experiment.contexts)).tolist()
 
     contexts = [1.0] * len(cmab_experiment.contexts)
     arm_analyses = analyze_experiment(cmab_experiment, context_vals=contexts, random_state=66)

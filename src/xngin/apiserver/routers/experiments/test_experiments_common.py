@@ -3414,6 +3414,60 @@ def test_rolled_back_update_leaves_outcomes_for_the_next_update(xngin_session, t
     assert (arm.alpha, arm.beta) == (arm.alpha_init + 1, arm.beta_init + 1)
 
 
+def test_update_bandit_arms_skips_an_arm_whose_fit_fails(xngin_session, testing_datasource, monkeypatch):
+    """A failed fit leaves that arm and its outcomes for the next update, and the other arms still update."""
+    experiment = insert_experiment_and_arms(
+        xngin_session,
+        testing_datasource.ds,
+        experiment_type=ExperimentsType.MAB_ONLINE,
+        prior_type=PriorTypes.NORMAL,
+        reward_type=LikelihoodTypes.BERNOULLI,
+    )
+    failing_arm, other_arm = experiment.arms[0], experiment.arms[1]
+    failing_outcomes = [("p1", 1.0), ("p2", 0.0)]
+    other_outcomes = [("p3", 1.0), ("p4", 1.0), ("p5", 0.0)]
+    _record_outcomes_on_arm(xngin_session, experiment, failing_arm, failing_outcomes)
+    _record_outcomes_on_arm(xngin_session, experiment, other_arm, other_outcomes)
+    xngin_session.commit()
+    failing_arm_params = _flat_params(failing_arm)
+
+    def update_or_fail(*, arm_to_update, **kwargs):
+        if arm_to_update.id == failing_arm.id:
+            raise RuntimeError("Optimization did not converge successfully.")
+        return update_arm(arm_to_update=arm_to_update, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(experiments_common, "update_bandit_arm", update_or_fail)
+        assert update_bandit_arms_impl(xngin_session, experiment) == len(other_outcomes)
+        xngin_session.commit()
+
+    np.testing.assert_allclose(_flat_params(failing_arm), failing_arm_params)
+    expected_other = update_arm(
+        experiment=experiment,
+        arm_to_update=other_arm,
+        outcomes=[outcome for _, outcome in other_outcomes],
+        from_initial_prior=True,
+    )
+    np.testing.assert_allclose(_flat_params(other_arm), _flat_params(expected_other))
+    unapplied = xngin_session.scalars(
+        select(tables.Draw.participant_id).where(
+            tables.Draw.experiment_id == experiment.id, tables.Draw.applied_at.is_(None)
+        )
+    ).all()
+    assert sorted(unapplied) == [participant_id for participant_id, _ in failing_outcomes]
+
+    # Once the fit works again, the next update applies the skipped outcomes.
+    assert update_bandit_arms_impl(xngin_session, experiment) == len(failing_outcomes)
+    xngin_session.commit()
+    expected_failing = update_arm(
+        experiment=experiment,
+        arm_to_update=failing_arm,
+        outcomes=[outcome for _, outcome in failing_outcomes],
+        from_initial_prior=True,
+    )
+    np.testing.assert_allclose(_flat_params(failing_arm), _flat_params(expected_failing))
+
+
 def test_analyze_experiment_freq_impl_with_no_outcomes_for_any_arms(xngin_session, testing_datasource):
     experiment, _ = make_insertable_experiment(
         testing_datasource.ds,

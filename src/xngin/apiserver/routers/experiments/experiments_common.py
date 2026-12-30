@@ -8,6 +8,7 @@ from typing import assert_never
 import numpy as np
 import pandas as pd
 from fastapi import HTTPException, status
+from loguru import logger
 from pandas import DataFrame
 from psycopg import sql
 from sqlalchemy import Integer, Select, Table, func, select, update
@@ -1295,6 +1296,10 @@ def update_bandit_arms_impl(
     experiments, and also experiments whose arms were updated before applied_at existed: their stored parameters are
     rebuilt from the prior and all outcomes on the first run.
 
+    If an arm's update raises RuntimeError (a Laplace fit that doesn't converge), that arm is skipped: it keeps its
+    current parameters, and its outcomes' applied marks roll back to a per-arm savepoint, so the next update retries
+    them. The other arms still update.
+
     The arms are updated in place, so experiment.arms holds the new parameters afterwards. Draws keep their current_*
     columns, the parameters the participant was assigned under. Returns the number of outcomes applied by this call,
     across all arms. Does not complete the caller's transaction.
@@ -1318,25 +1323,32 @@ def update_bandit_arms_impl(
         from_initial_prior = update_from_initial_prior or not _arm_has_applied_outcomes(
             xngin_session, experiment.id, arm.id
         )
-        outcomes, context_vals = _claim_outcomes_for_arm(
-            xngin_session,
-            experiment_id=experiment.id,
-            arm_id=arm.id,
-            experiment_type=experiment_type,
-            from_initial_prior=from_initial_prior,
-        )
-
-        if not outcomes:
+        try:
+            # Claim outcomes in nested session so we can rollback if update fails
+            with xngin_session.begin_nested():
+                outcomes, context_vals = _claim_outcomes_for_arm(
+                    xngin_session,
+                    experiment_id=experiment.id,
+                    arm_id=arm.id,
+                    experiment_type=experiment_type,
+                    from_initial_prior=from_initial_prior,
+                )
+                if not outcomes:
+                    continue
+                updated_parameters = update_bandit_arm(
+                    experiment=experiment,
+                    arm_to_update=arm,
+                    outcomes=outcomes,
+                    contexts=context_vals,
+                    from_initial_prior=from_initial_prior,
+                )
+        except RuntimeError as exc:
+            logger.opt(exception=exc).warning(
+                f"Update failed for arm {arm.id} of experiment {experiment.id}; its outcomes stay unapplied."
+            )
             continue
-        num_outcomes += len(outcomes)
-        updated_parameters = update_bandit_arm(
-            experiment=experiment,
-            arm_to_update=arm,
-            outcomes=outcomes,
-            contexts=context_vals,
-            from_initial_prior=from_initial_prior,
-        )
 
+        num_outcomes += len(outcomes)
         match updated_parameters:
             case UpdateTypeBeta():
                 arm.alpha = updated_parameters.alpha
