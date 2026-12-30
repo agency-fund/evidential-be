@@ -193,7 +193,8 @@ def _build_dest(
 def _read_csv(source: _Source) -> DataFrame:
     from pandas import read_csv as pd_read_csv  # noqa: PLC0415
 
-    return pd_read_csv(source.path, nrows=source.nrows)
+    with _open_binary(source) as reader:
+        return pd_read_csv(reader, nrows=source.nrows)
 
 
 def _provided_ddl(source: _Source, flavor: str, table_name: str) -> str | None:
@@ -344,7 +345,7 @@ def _bigquery_client(url: sqlalchemy.URL):
     return bigquery.Client(project=url.host, credentials=credentials)
 
 
-def _open_binary(source: _Source) -> io.BufferedIOBase:
+def _open_binary(source: _Source) -> zstd.ZstdFile | io.BufferedReader:
     """Opens the source for reading bytes, decompressing on the fly when needed."""
     return zstd.open(source.path, "rb") if source.is_compressed else source.path.open("rb")
 

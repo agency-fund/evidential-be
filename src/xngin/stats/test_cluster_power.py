@@ -1,6 +1,7 @@
 """Tests for cluster randomization power analysis, including using wide_dwh test data."""
 
 import math
+from compression import zstd
 from pathlib import Path
 
 import pandas as pd
@@ -24,7 +25,8 @@ from xngin.stats.individual_power import solve_for_mde_individual_impl
 def wide_dwh_data():
     """Load the wide_dwh test dataset."""
     data_path = Path(__file__).parent.parent / "apiserver" / "testdata" / "wide_dwh.csv.zst"
-    return pd.read_csv(data_path)
+    with zstd.open(data_path, "rb") as f:
+        return pd.read_csv(f)
 
 
 class TestDataExploration:
