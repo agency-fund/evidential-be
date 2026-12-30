@@ -1755,7 +1755,6 @@ version = "0.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "atlas-provider-sqlalchemy" },
-    { name = "boto3" },
     { name = "cachetools" },
     { name = "chafernet" },
     { name = "cryptography" },
@@ -1792,6 +1791,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "boto3" },
     { name = "boto3-stubs" },
     { name = "botocore", extra = ["crt"] },
     { name = "coverage" },
@@ -1817,7 +1817,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "atlas-provider-sqlalchemy", git = "https://github.com/ariga/atlas-provider-sqlalchemy?rev=ce075564fe748c8dea210e43d8afe6d027885b5f" },
-    { name = "boto3", specifier = ">=1.35" },
     { name = "cachetools", specifier = ">=5.5.2" },
     { name = "chafernet", specifier = ">=0.0.1,<0.1" },
     { name = "cryptography", specifier = ">=50,<51" },
@@ -1854,6 +1853,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "boto3", specifier = ">=1.35" },
     { name = "boto3-stubs", specifier = ">=1.39.1" },
     { name = "botocore", extras = ["crt"], specifier = ">=1.44" },
     { name = "coverage", specifier = ">=7.11.0" },
