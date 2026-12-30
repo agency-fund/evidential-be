@@ -7,16 +7,26 @@ from scipy.special import ndtr
 
 from xngin.apiserver.routers.common_api_types import PriorTypes
 
+# We choose 64 nodes for evaluating the Gaussian CDF --
+# this approximates the CDF integral almost exactly
 _GH_NODES, _GH_WEIGHTS = hermegauss(64)
 _GH_WEIGHTS /= np.sqrt(2 * np.pi)
 
 
 def _prob_each_arm_is_max(mus: np.ndarray, sigmas: np.ndarray) -> np.ndarray:
-    """P(arm n has the largest draw) for independent Normal arms, via Gauss-Hermite quadrature."""
+    """
+    P(arm n has the largest draw) for independent Normal arms, via Gauss-Hermite quadrature.
+
+    prob_n_is_max = \\int dx pdf(x) \\prod_{k \neq n} CDF_k(x)
+                  = \\sum_i w_i \\prod_{k \neq n} CDF_k(x_i) <-- Gauss-Hermite quadrature approximation
+    """
+    # locations for evaluating the Gaussian CDF for each arm and node
     x = mus[:, None, None] + sigmas[:, None, None] * _GH_NODES[None, None, :]
+    # cdf for k!=n arm
     cdfs = ndtr((x - mus[None, :, None]) / sigmas[None, :, None])
     idx = np.arange(len(mus))
     cdfs[idx, idx, :] = 1.0
+    # product over all other arms' cdfs for each arm and node
     return np.asarray(cdfs.prod(axis=1) @ _GH_WEIGHTS)
 
 
