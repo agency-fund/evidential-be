@@ -57,7 +57,7 @@
 | src/xngin/apiserver/routers/auth/test\_auth\_api.py                                |      501 |        1 |     99% |       174 |
 | src/xngin/apiserver/routers/auth/test\_auth\_dependencies.py                       |      354 |        6 |     98% |     60-66 |
 | src/xngin/apiserver/routers/auth/test\_discovery.py                                |      233 |        1 |     99% |        90 |
-| src/xngin/apiserver/routers/common\_api\_types.py                                  |      488 |       27 |     94% |239, 241, 594, 596, 598, 655, 979, 982, 1001, 1324, 1333, 1336-1337, 1347, 1349, 1359, 1361, 1379, 1713, 1720, 1910, 2101-2102, 2113, 2115, 2128-2129 |
+| src/xngin/apiserver/routers/common\_api\_types.py                                  |      488 |       27 |     94% |239, 241, 629, 631, 633, 690, 1014, 1017, 1036, 1359, 1368, 1371-1372, 1382, 1384, 1394, 1396, 1414, 1748, 1755, 1945, 2136-2137, 2148, 2150, 2163-2164 |
 | src/xngin/apiserver/routers/common\_enums.py                                       |      198 |       18 |     91% |67, 69, 95, 97, 99, 106, 161-162, 221, 276-279, 288, 327-328, 332, 364 |
 | src/xngin/apiserver/routers/devidp.py                                              |      188 |        1 |     99% |       282 |
 | src/xngin/apiserver/routers/experiments/experiments\_api.py                        |       99 |        1 |     99% |       352 |
@@ -93,7 +93,7 @@
 | src/xngin/apiserver/worker/jobs/base.py                                            |       39 |        1 |     97% |        62 |
 | src/xngin/apiserver/worker/jobs/snapshot\_analysis.py                              |       58 |        2 |     97% |  102, 113 |
 | src/xngin/apiserver/worker/jobs/test\_autofail.py                                  |       68 |        2 |     97% |     69-70 |
-| src/xngin/apiserver/worker/jobs/test\_snapshot\_analysis.py                        |      214 |        9 |     96% |57-63, 426-427 |
+| src/xngin/apiserver/worker/jobs/test\_snapshot\_analysis.py                        |      207 |        9 |     96% |56-62, 417-418 |
 | src/xngin/apiserver/worker/scheduler.py                                            |       81 |        2 |     98% |   103-104 |
 | src/xngin/apiserver/worker/tq/handlers.py                                          |       85 |       11 |     87% |82-83, 129, 137-138, 149-158, 187-188 |
 | src/xngin/apiserver/worker/tq/task\_queue\_thread.py                               |       30 |        1 |     97% |        57 |
@@ -123,7 +123,7 @@
 | src/xngin/xsecrets/secretservice.py                                                |       64 |        7 |     89% |37, 45-46, 51-52, 104, 126 |
 | src/xngin/xsecrets/test\_gcp\_kms\_provider.py                                     |      103 |       26 |     75% |40-42, 170-175, 182-189, 195-199, 206, 213-224 |
 | src/xngin/xsecrets/test\_nacl\_provider.py                                         |       48 |        1 |     98% |        25 |
-| **TOTAL**                                                                          | **26198** | **1266** | **95%** |           |
+| **TOTAL**                                                                          | **26259** | **1266** | **95%** |           |
 
 142 files skipped due to complete coverage.
 
