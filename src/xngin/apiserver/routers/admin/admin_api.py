@@ -155,7 +155,7 @@ from xngin.events.webhook_sent import WebhookSentEvent
 from xngin.stats import check_power
 
 GENERIC_SUCCESS = Response(status_code=status.HTTP_204_NO_CONTENT)
-RESPONSE_CACHE_MAX_AGE_SECONDS = timedelta(minutes=15).seconds
+RESPONSE_CACHE_MAX_AGE_SECONDS = int(timedelta(minutes=15).total_seconds())
 
 
 # Describes the structure of an error raised via `raise HTTPException`.

@@ -26,7 +26,7 @@ from xngin.apiserver.sqla import tables
 from xngin.apiserver.storage.bootstrap import create_entities_for_first_time_user
 
 # The length of time that a session token is considered valid.
-SESSION_TOKEN_LIFETIME = dt.timedelta(hours=12).seconds
+SESSION_TOKEN_LIFETIME = int(dt.timedelta(hours=12).total_seconds())
 SESSION_TOKEN_PREFIX = "xa_"  # noqa: S105
 SESSION_TOKEN_AAD_VERSION = "xngin-session-v1"  # noqa: S105
 
