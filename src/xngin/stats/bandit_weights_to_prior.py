@@ -1,11 +1,33 @@
 import math
 
 import numpy as np
-from scipy.integrate import quad
+from numpy.polynomial.hermite_e import hermegauss
 from scipy.optimize import minimize
-from scipy.stats import norm
+from scipy.special import ndtr
 
 from xngin.apiserver.routers.common_api_types import PriorTypes
+
+# We choose 64 nodes for evaluating the Gaussian CDF --
+# this approximates the CDF integral almost exactly
+_GH_NODES, _GH_WEIGHTS = hermegauss(64)
+_GH_WEIGHTS /= np.sqrt(2 * np.pi)
+
+
+def _prob_each_arm_is_max(mus: np.ndarray, sigmas: np.ndarray) -> np.ndarray:
+    """
+    P(arm n has the largest draw) for independent Normal arms, via Gauss-Hermite quadrature.
+
+    prob_n_is_max = \\int dx pdf(x) \\prod_{k \neq n} CDF_k(x)
+                  = \\sum_i w_i \\prod_{k \neq n} CDF_k(x_i) <-- Gauss-Hermite quadrature approximation
+    """
+    # locations for evaluating the Gaussian CDF for each arm and node
+    x = mus[:, None, None] + sigmas[:, None, None] * _GH_NODES[None, None, :]
+    # cdf for k!=n arm
+    cdfs = ndtr((x - mus[None, :, None]) / sigmas[None, :, None])
+    idx = np.arange(len(mus))
+    cdfs[idx, idx, :] = 1.0
+    # product over all other arms' cdfs for each arm and node
+    return np.asarray(cdfs.prod(axis=1) @ _GH_WEIGHTS)
 
 
 def bandit_weights_to_beta_prior(expected_probabilities: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -37,7 +59,7 @@ def bandit_weights_to_beta_prior(expected_probabilities: np.ndarray) -> tuple[np
             / (normalized_expected_probabilities.min() + 1e-4)
         )
         < 1e-2
-    ).all():
+    ):
         return np.ones_like(normalized_expected_probabilities), np.ones_like(normalized_expected_probabilities)
 
     regularization = 1.0 / (10 * (normalized_expected_probabilities.min() + 1e-4))
@@ -78,23 +100,8 @@ def bandit_weights_to_normal_prior(expected_probabilities: np.ndarray) -> tuple[
         raise ValueError("Expected probabilities must sum to 100.")
 
     normalized_expected_probabilities *= 0.01  # Normalize to sum to 1
-    sigma_params = np.ones_like(normalized_expected_probabilities)  # Initialize beta parameters to 1
-    mu_params = np.zeros_like(normalized_expected_probabilities)  # Initialize alpha parameters to 1
-
-    def objective(params: np.ndarray) -> float:
-        mus = np.array(params.tolist())
-
-        def prob_n_is_max(n: int) -> float:
-            def integrand(x: float) -> float:
-                pdf_n = norm.pdf(x, loc=mus, scale=sigma_params)
-                cdf_n = norm.cdf(x, loc=mus, scale=sigma_params)
-                return float((np.prod(cdf_n) / (cdf_n[n] + 0.00001)) * pdf_n[n])  # type: ignore[index]
-
-            result, _ = quad(integrand, -np.inf, np.inf)
-            return float(result)
-
-        computed_probabilities = np.array([prob_n_is_max(n) for n in range(len(normalized_expected_probabilities))])
-        return float(np.sum((computed_probabilities - normalized_expected_probabilities) ** 2 + 0.01 * mus**2))
+    sigma_params = np.ones_like(normalized_expected_probabilities)  # Initialize sigma parameters to 1
+    mu_params = np.zeros_like(normalized_expected_probabilities)  # Initialize mu parameters to 0
 
     if (
         np.abs(
@@ -102,8 +109,13 @@ def bandit_weights_to_normal_prior(expected_probabilities: np.ndarray) -> tuple[
             / (normalized_expected_probabilities.min() + 1e-4)
         )
         < 1e-2
-    ).all():
+    ):
         return mu_params, sigma_params
+
+    def objective(mus: np.ndarray) -> float:
+        computed_probabilities = _prob_each_arm_is_max(mus, sigma_params)
+        return float(np.sum((computed_probabilities - normalized_expected_probabilities) ** 2 + 0.01 * mus**2))
+
     result = minimize(objective, mu_params)
     return result.x, sigma_params
 
