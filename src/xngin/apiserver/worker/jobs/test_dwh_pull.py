@@ -128,7 +128,7 @@ def test_pull_one_experiment_applies_warehouse_values(
     assert outcomes_of(eclient, testing_datasource, experiment_id, *outcomes) == outcomes
     assert analyze(aclient, testing_datasource, experiment_id).n_outcomes == report.ingested
     stats = assert_bandit_arm_outcome_stats_match_draws(xngin_session, experiment_id)
-    assert sum(population for population, _, _ in stats.values()) == report.ingested
+    assert sum(population for population, *_ in stats.values()) == report.ingested
     # Re-running ingests nothing new: filled draws no longer match the outcome-less query.
     assert pull(experiment_id) == OutcomeReport(pending=report.pending)
     assert read_bandit_arm_outcome_stats(xngin_session, experiment_id) == stats

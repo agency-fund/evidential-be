@@ -672,8 +672,9 @@ class BanditArmOutcomeStats(Base):
 
     arm_id: Mapped[str] = mapped_column(ForeignKey("arms.id", ondelete="CASCADE"), primary_key=True)
     population: Mapped[int] = mapped_column(server_default="0")
-    mean_outcome: Mapped[float] = mapped_column(server_default="0")
-    sum_squared_deviations: Mapped[float] = mapped_column(server_default="0")
+    outcome_squared: Mapped[float] = mapped_column(server_default="0")
+    context_outcome: Mapped[list[float]] = mapped_column(ARRAY(Float))
+    context_outer_product: Mapped[list[list[float]]] = mapped_column(ARRAY(Float, dimensions=2))
 
 
 class Draw(Base):

@@ -1865,7 +1865,7 @@ def test_record_bandit_outcome_updates_arm_outcome_stats(
         )
 
     stats = assert_bandit_arm_outcome_stats_match_draws(xngin_session, experiment.id)
-    assert sum(population for population, _, _ in stats.values()) == len(outcomes)
+    assert sum(population for population, *_ in stats.values()) == len(outcomes)
 
     response = eclient.client.post(
         f"/v1/experiments/{experiment.id}/assignments/1/outcome",

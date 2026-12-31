@@ -405,7 +405,7 @@ def update_bandit_arm_with_participant_outcome(
         )
 
     # Store the outcome only.
-    arm_id = record_bandit_outcome_impl(
+    arm_id, context_vals = record_bandit_outcome_impl(
         xngin_session=session,
         experiment=experiment,
         participant_id=participant_id,
@@ -416,6 +416,7 @@ def update_bandit_arm_with_participant_outcome(
         xngin_session=session,
         arm_id=arm_id,
         outcome=body.outcome,
+        context_vals=context_vals,
     )
     session.commit()
 

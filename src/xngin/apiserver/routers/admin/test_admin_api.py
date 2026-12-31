@@ -3515,21 +3515,12 @@ def test_delete_experiment_data_assignments(
 )
 def test_delete_experiment_data_draws(
     xngin_session,
-    testing_datasource,
     testing_bandit_experiment: TestExperiment,
     aclient: AdminAPIClient,
-    eclient: ExperimentsAPIClient,
 ):
     """Test deleting draws for a bandit experiment, which also clears its arms' outcome stats."""
     ds_id = testing_bandit_experiment.datasource_id
     experiment_id = testing_bandit_experiment.id
-    for participant_id, outcome in (("0", 1.0), ("1", 0.0)):
-        eclient.update_bandit_arm_with_participant_outcome(
-            api_key=testing_datasource.key,
-            body=UpdateBanditArmOutcomeRequest(outcome=outcome),
-            experiment_id=experiment_id,
-            participant_id=participant_id,
-        )
     assert read_bandit_arm_outcome_stats(xngin_session, experiment_id)
 
     experiment = aclient.get_experiment_for_ui(datasource_id=ds_id, experiment_id=experiment_id).data

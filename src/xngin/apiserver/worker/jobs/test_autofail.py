@@ -157,7 +157,7 @@ def test_autofail_folds_autofailed_outcomes_into_arm_outcome_stats(
     assert commit_autofail_batch(experiment_id) == JobSucceeded()
 
     stats = assert_bandit_arm_outcome_stats_match_draws(xngin_session, experiment_id)
-    assert sum(population for population, _, _ in stats.values()) == len(participants)
+    assert sum(population for population, *_ in stats.values()) == len(participants)
 
 
 def test_autofail_skips_draws_with_outcomes(

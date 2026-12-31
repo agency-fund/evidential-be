@@ -59,7 +59,7 @@ def apply_outcomes(
             continue
         with logger.contextualize(participant_id=outcome.participant_id):
             try:
-                arm_id = record_bandit_outcome_impl(
+                arm_id, context_vals = record_bandit_outcome_impl(
                     xngin_session=session,
                     experiment=experiment,
                     participant_id=outcome.participant_id,
@@ -70,6 +70,7 @@ def apply_outcomes(
                     xngin_session=session,
                     arm_id=arm_id,
                     outcome=outcome.value,
+                    context_vals=context_vals,
                 )
             except LateValidationError as exc:
                 if not skip_invalid:
