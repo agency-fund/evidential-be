@@ -327,6 +327,7 @@ class LikelihoodTypes(enum.StrEnum):
             llhood = -0.5 * np.sum((reward - probs) ** 2)
             return np.array(llhood)
         if self == LikelihoodTypes.BERNOULLI:
+            probs = np.clip(probs, 1e-5, 1 - 1e-5)
             llhood = np.sum(reward * np.log(probs) + (1 - reward) * np.log(1 - probs))
             return np.array(llhood)
         raise ValueError(f"Unsupported likelihood type: {self}.")

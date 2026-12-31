@@ -2010,7 +2010,7 @@ def test_create_and_get_online_mab_experiment(testing_datasource, aclient: Admin
         assert arm.alpha == arm.alpha_init
         assert arm.beta == arm.beta_init
         assert arm.mu is None if arm.mu_init is None else [arm.mu_init]
-        assert arm.covariance is None if arm.sigma_init is None else [[arm.sigma_init]]
+        assert arm.covariance is None if arm.sigma_init is None else [[arm.sigma_init**2]]
         # Then scrub for comparing the remainder of the spec
         arm.alpha = None
         arm.beta = None
@@ -2081,7 +2081,7 @@ def test_create_online_cmab_experiment(testing_datasource, aclient: AdminAPIClie
         assert arm.alpha == arm.alpha_init
         assert arm.beta == arm.beta_init
         assert arm.mu is None if arm.mu_init is None else [arm.mu_init]
-        assert arm.covariance is None if arm.sigma_init is None else [[arm.sigma_init]]
+        assert arm.covariance is None if arm.sigma_init is None else [[arm.sigma_init**2]]
 
         arm.alpha = None
         arm.beta = None

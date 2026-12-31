@@ -552,7 +552,9 @@ class ExperimentStorageConverter:
                         mu_init=arm.mu_init,
                         sigma_init=arm.sigma_init,
                         mu=None if arm.mu_init is None else [arm.mu_init] * context_len,
-                        covariance=None if arm.sigma_init is None else np.diag([arm.sigma_init] * context_len).tolist(),
+                        covariance=None
+                        if arm.sigma_init is None
+                        else np.diag([arm.sigma_init**2] * context_len).tolist(),
                         alpha_init=arm.alpha_init,
                         beta_init=arm.beta_init,
                         alpha=arm.alpha_init,
