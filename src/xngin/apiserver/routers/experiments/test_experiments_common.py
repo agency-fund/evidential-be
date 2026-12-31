@@ -74,6 +74,7 @@ from xngin.apiserver.routers.experiments.experiments_common import (
     make_sample_calls,
     make_schema_from_experiment,
     record_bandit_outcome_impl,
+    update_bandit_arm_outcome_stats_impl,
     update_bandit_arms_impl,
 )
 from xngin.apiserver.routers.experiments.experiments_common_csv import (
@@ -93,7 +94,7 @@ from xngin.apiserver.testing.assertions import assert_dates_equal
 from xngin.apiserver.testing.helpers import RowProtocolMixin
 from xngin.apiserver.testing.testing_dwh_def import TESTING_DWH_TABLE_NAME
 from xngin.stats.assignment import AssignmentResult
-from xngin.stats.bandit_sampling import update_arm
+from xngin.stats.bandit_sampling import OutcomeSums, estimate_llhood_sd, update_arm
 
 
 def make_createexperimentrequest_json(
@@ -3131,13 +3132,14 @@ def test_record_bandit_outcome_does_not_update_arms(xngin_session, testing_datas
     initial_beta = assigned_arm.beta
 
     for participant_id, outcome in (("participant-1", 1.0), ("participant-2", 0.0)):
-        arm_id = record_bandit_outcome_impl(
+        arm_id, context_vals = record_bandit_outcome_impl(
             xngin_session=xngin_session,
             experiment=bandit_experiment,
             participant_id=participant_id,
             outcome=outcome,
         )
         assert arm_id == assigned_arm.id
+        assert context_vals is None
 
     # Both outcomes are recorded in the caller's transaction, and the arm is untouched.
     assert xngin_session.in_transaction()
@@ -3254,17 +3256,23 @@ def test_update_bandit_arms_applies_cmab_contexts_in_one_batch(xngin_session, te
             )
         )
     for _, participant_id, _, outcome in draws:
-        record_bandit_outcome_impl(xngin_session, bandit_experiment, participant_id, outcome)
+        _record_outcome_and_stats(xngin_session, bandit_experiment, participant_id, outcome)
 
     # Compute what each arm should become by calling the stats function directly on that arm's outcomes.
     expected = {}
     for arm in (first_arm, second_arm):
         arm_draws = [(context_vals, outcome) for draw_arm, _, context_vals, outcome in draws if draw_arm is arm]
+        outcomes = [outcome for _, outcome in arm_draws]
+        contexts = [context_vals for context_vals, _ in arm_draws]
+        assert arm.mu_init is not None
         result = update_arm(
             experiment=bandit_experiment,
             arm_to_update=arm,
-            outcomes=[outcome for _, outcome in arm_draws],
-            contexts=[context_vals for context_vals, _ in arm_draws],
+            outcomes=outcomes,
+            contexts=contexts,
+            llhood_sd=estimate_llhood_sd(
+                np.full(2, arm.mu_init), OutcomeSums.from_outcomes(np.array(outcomes), np.array(contexts))
+            ),
             from_initial_prior=True,
         )
         assert isinstance(result, UpdateTypeNormal)
@@ -3284,6 +3292,115 @@ def test_update_bandit_arms_applies_cmab_contexts_in_one_batch(xngin_session, te
         assert arm.mu != [arm.mu_init] * len(arm.mu)
 
 
+type OutcomeStats = tuple[int, float, list[float], list[list[float]]]
+
+
+def read_bandit_arm_outcome_stats(xngin_session: Session, experiment_id: str) -> dict[str, OutcomeStats]:
+    """Stats by arm, as (population, outcome_squared, context_outcome, context_outer_product)."""
+    stats = tables.BanditArmOutcomeStats
+    rows = xngin_session.execute(
+        select(
+            stats.arm_id,
+            stats.population,
+            stats.outcome_squared,
+            stats.context_outcome,
+            stats.context_outer_product,
+        )
+        .join(tables.Arm, tables.Arm.id == stats.arm_id)
+        .where(tables.Arm.experiment_id == experiment_id)
+    ).all()
+    return {row.arm_id: (row[1], row[2], row[3], row[4]) for row in rows}
+
+
+def assert_outcome_stats(actual: OutcomeStats, outcomes: list[float], contexts: list[list[float]]) -> None:
+    """The stats equal the same sums computed from all outcomes at once, including the shapes of the arrays."""
+    population, outcome_squared, context_outcome, context_outer_product = actual
+    y, x = np.array(outcomes), np.array(contexts)
+    assert population == len(outcomes)
+    assert outcome_squared == pytest.approx(y @ y)
+    np.testing.assert_allclose(np.array(context_outcome), x.T @ y, atol=1e-9, strict=True)
+    np.testing.assert_allclose(np.array(context_outer_product), x.T @ x, atol=1e-9, strict=True)
+
+
+def assert_bandit_arm_outcome_stats_match_draws(xngin_session: Session, experiment_id: str) -> dict[str, OutcomeStats]:
+    """Each arm's running outcome stats equal the same statistics computed from its draws in one pass."""
+    outcomes = defaultdict(list)
+    contexts = defaultdict(list)
+    for arm_id, outcome, context_vals in xngin_session.execute(
+        select(tables.Draw.arm_id, tables.Draw.outcome, tables.Draw.context_vals).where(
+            tables.Draw.experiment_id == experiment_id, tables.Draw.outcome.is_not(None)
+        )
+    ):
+        outcomes[arm_id].append(outcome)
+        contexts[arm_id].append([1.0] if context_vals is None else context_vals)
+    actual = read_bandit_arm_outcome_stats(xngin_session, experiment_id)
+    assert actual.keys() == outcomes.keys()
+    for arm_id, stats in actual.items():
+        assert_outcome_stats(stats, outcomes[arm_id], contexts[arm_id])
+    return actual
+
+
+def test_update_bandit_arm_outcome_stats_first_outcome_starts_the_stats(xngin_session, testing_datasource):
+    experiment = insert_experiment_and_arms(
+        xngin_session, testing_datasource.ds, experiment_type=ExperimentsType.MAB_ONLINE
+    )
+    arm = experiment.arms[0]
+
+    update_bandit_arm_outcome_stats_impl(xngin_session, arm.id, 4.5, None)
+    xngin_session.commit()
+
+    assert read_bandit_arm_outcome_stats(xngin_session, experiment.id) == {arm.id: (1, 20.25, [4.5], [[1.0]])}
+
+
+def test_update_bandit_arm_outcome_stats_matches_batch_statistics(xngin_session, testing_datasource):
+    """Folding outcomes in one at a time gives each arm the same sums as all its outcomes at once."""
+    experiment = insert_experiment_and_arms(
+        xngin_session, testing_datasource.ds, experiment_type=ExperimentsType.MAB_ONLINE
+    )
+    first_arm, second_arm = experiment.arms[0], experiment.arms[1]
+    outcomes = {
+        first_arm.id: [2.0, -1.5, 7.25, 0.0, 3.5],
+        second_arm.id: [1e6 + 0.1, 1e6 + 0.2, 1e6 + 0.4],
+    }
+    for arm_id, values in outcomes.items():
+        for value in values:
+            update_bandit_arm_outcome_stats_impl(xngin_session, arm_id, value, None)
+    xngin_session.commit()
+
+    stats = read_bandit_arm_outcome_stats(xngin_session, experiment.id)
+    assert stats.keys() == outcomes.keys()
+    for arm_id, values in outcomes.items():
+        assert_outcome_stats(stats[arm_id], values, [[1.0]] * len(values))
+        population, outcome_squared, (outcome_sum,), _ = stats[arm_id]
+        # Raw sums lose some precision when outcomes are large relative to their spread, as on the second arm.
+        assert outcome_squared / population - (outcome_sum / population) ** 2 == pytest.approx(np.var(values), abs=1e-2)
+
+
+def test_update_bandit_arm_outcome_stats_sums_contexts_elementwise(xngin_session, testing_datasource):
+    """Later outcomes are added to the context arrays elementwise, so the arrays keep their shape."""
+    experiment = insert_experiment_and_arms(
+        xngin_session, testing_datasource.ds, experiment_type=ExperimentsType.CMAB_ONLINE
+    )
+    arm = experiment.arms[0]
+    outcomes = [2.0, -1.5, 7.25]
+    contexts = [[1.0, 2.0, 0.5], [0.0, -3.0, 4.0], [2.5, 1.0, -1.0]]
+    for outcome, context_vals in zip(outcomes, contexts, strict=True):
+        update_bandit_arm_outcome_stats_impl(xngin_session, arm.id, outcome, context_vals)
+    xngin_session.commit()
+
+    stats = read_bandit_arm_outcome_stats(xngin_session, experiment.id)
+    assert stats.keys() == {arm.id}
+    assert_outcome_stats(stats[arm.id], outcomes, contexts)
+
+
+def _record_outcome_and_stats(
+    xngin_session: Session, experiment: tables.Experiment, participant_id: str, outcome: float
+) -> None:
+    """Record the outcome on the participant's draw and in the arm's stats, as the API and the worker do."""
+    arm_id, context_vals = record_bandit_outcome_impl(xngin_session, experiment, participant_id, outcome)
+    update_bandit_arm_outcome_stats_impl(xngin_session, arm_id, outcome, context_vals)
+
+
 def _record_outcomes_on_arm(
     xngin_session: Session, experiment: tables.Experiment, arm: tables.Arm, outcomes: list[tuple[str, float]]
 ) -> None:
@@ -3295,7 +3412,7 @@ def _record_outcomes_on_arm(
             )
         )
     for participant_id, outcome in outcomes:
-        record_bandit_outcome_impl(xngin_session, experiment, participant_id, outcome)
+        _record_outcome_and_stats(xngin_session, experiment, participant_id, outcome)
 
 
 def _flat_params(params: tables.Arm | UpdateTypeBeta | UpdateTypeNormal) -> np.ndarray:
@@ -3310,9 +3427,8 @@ def _flat_params(params: tables.Arm | UpdateTypeBeta | UpdateTypeNormal) -> np.n
 @pytest.mark.parametrize(
     ("prior_type", "reward_type", "exact"),
     [
-        # Conjugate models: applying outcomes in batches gives exactly the all-at-once posterior.
+        # Conjugate model: applying outcomes in batches gives exactly the all-at-once posterior.
         pytest.param(PriorTypes.BETA, LikelihoodTypes.BERNOULLI, True, id="beta-bernoulli"),
-        pytest.param(PriorTypes.NORMAL, LikelihoodTypes.NORMAL, True, id="normal-normal"),
         # The Laplace approximation is only approximately the same when applied in batches.
         pytest.param(PriorTypes.NORMAL, LikelihoodTypes.BERNOULLI, False, id="normal-bernoulli-laplace"),
     ],
@@ -3344,7 +3460,7 @@ def test_update_bandit_arms_applies_only_new_outcomes(
 
     np.testing.assert_allclose(_flat_params(arm), _flat_params(expected))
     if exact:
-        # For conjugate models, that is the same as fitting every outcome at once from the prior.
+        # For the conjugate model, that is the same as fitting every outcome at once from the prior.
         from_prior = update_arm(
             experiment=experiment,
             arm_to_update=arm,
@@ -3364,6 +3480,48 @@ def test_update_bandit_arms_applies_only_new_outcomes(
     assert update_bandit_arms_impl(xngin_session, experiment) == 0
     xngin_session.commit()
     np.testing.assert_allclose(_flat_params(arm), params_after_second_update)
+
+
+def test_update_bandit_arms_estimates_normal_normal_spread_from_all_outcomes(xngin_session, testing_datasource):
+    """Updates apply only new outcomes, weighted by a spread estimated from all outcomes; a rebuild reapplies all."""
+    experiment = insert_experiment_and_arms(
+        xngin_session,
+        testing_datasource.ds,
+        experiment_type=ExperimentsType.MAB_ONLINE,
+        prior_type=PriorTypes.NORMAL,
+        reward_type=LikelihoodTypes.NORMAL,
+    )
+    arm, arm_without_outcomes = experiment.arms[0], experiment.arms[1]
+    initial_params = _flat_params(arm_without_outcomes)
+    assert arm.mu_init is not None
+    mu_init = np.array([arm.mu_init])
+    batches = [[("p1", 60.0)], [("p2", 105.0), ("p3", 90.0)], [("p4", 120.0)]]
+    outcomes: list[float] = []
+    llhood_sd = 0.0
+    for batch in batches:
+        _record_outcomes_on_arm(xngin_session, experiment, arm, batch)
+        new_outcomes = [outcome for _, outcome in batch]
+        outcomes.extend(new_outcomes)
+        sums = OutcomeSums.from_outcomes(np.array(outcomes), np.ones((len(outcomes), 1)))
+        llhood_sd = estimate_llhood_sd(mu_init, sums)
+        expected = update_arm(experiment=experiment, arm_to_update=arm, outcomes=new_outcomes, llhood_sd=llhood_sd)
+        assert update_bandit_arms_impl(xngin_session, experiment) == len(batch)
+        xngin_session.commit()
+        np.testing.assert_allclose(_flat_params(arm), _flat_params(expected))
+
+    params_after_last_batch = _flat_params(arm)
+    assert update_bandit_arms_impl(xngin_session, experiment) == 0
+    np.testing.assert_allclose(_flat_params(arm), params_after_last_batch)
+
+    # A rebuild applies every outcome with the latest estimate, so repeating it gives the same parameters.
+    expected = update_arm(
+        experiment=experiment, arm_to_update=arm, outcomes=outcomes, llhood_sd=llhood_sd, from_initial_prior=True
+    )
+    for _ in range(2):
+        assert update_bandit_arms_impl(xngin_session, experiment, update_from_initial_prior=True) == len(outcomes)
+        xngin_session.commit()
+        np.testing.assert_allclose(_flat_params(arm), _flat_params(expected))
+    np.testing.assert_allclose(_flat_params(arm_without_outcomes), initial_params)
 
 
 def test_update_bandit_arms_rebuilds_from_the_prior_when_nothing_was_applied(xngin_session, testing_datasource):

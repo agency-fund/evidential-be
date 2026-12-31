@@ -1892,6 +1892,13 @@ def delete_experiment_data(
             session.execute(delete(tables.ArmAssignment).where(tables.ArmAssignment.experiment_id == experiment.id))
         else:
             session.execute(delete(tables.Draw).where(tables.Draw.experiment_id == experiment.id))
+            session.execute(
+                delete(tables.BanditArmOutcomeStats).where(
+                    tables.BanditArmOutcomeStats.arm_id.in_(
+                        select(tables.Arm.id).where(tables.Arm.experiment_id == experiment.id)
+                    )
+                )
+            )
         session.execute(
             delete(tables.ArmStats).where(
                 tables.ArmStats.arm_id.in_(select(tables.Arm.id).where(tables.Arm.experiment_id == experiment.id))

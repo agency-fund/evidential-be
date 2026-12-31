@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import numpy as np
 from scipy.optimize import minimize
 
@@ -12,6 +14,64 @@ from xngin.apiserver.routers.common_enums import (
     UpdateTypeNormal,
 )
 from xngin.apiserver.sqla import tables
+
+# Used when an arm's outcomes can't give an estimate: too few of them, or no spread.
+DEFAULT_LLHOOD_SD = 1.0
+# Degrees of freedom (outcomes minus context values) cutoff
+# Below this cutoff, we just use the bandit arm's initial parameters to estimate residuals
+# From this cutoff on, we have enough outcomes to fit a least-squares model reliably.
+MIN_DEGREES_OF_FREEDOM_FOR_FIT = 30
+
+
+@dataclass(frozen=True, slots=True)
+class OutcomeSums:
+    """Sums over all of an arm's outcomes y and context vectors x (of length d), used to estimate their spread."""
+
+    num_outcomes: int
+    outcome_squared: float  # Σ y²
+    context_outcome: np.ndarray  # Σ x.y, of length d
+    context_outer_product: np.ndarray  # Σ x.x^T, of size d x d
+
+    @classmethod
+    def from_outcomes(cls, outcomes: np.ndarray, contexts: np.ndarray) -> OutcomeSums:
+        """Sum over outcomes (of length T) and their contexts (T x d)."""
+        return cls(
+            num_outcomes=len(outcomes),
+            outcome_squared=float(outcomes @ outcomes),
+            context_outcome=contexts.T @ outcomes,
+            context_outer_product=contexts.T @ contexts,
+        )
+
+
+def estimate_llhood_sd(parameters: np.ndarray, sums: OutcomeSums) -> float:
+    """
+    Estimate the standard deviation of an arm's outcomes around their predicted values.
+
+    Below MIN_DEGREES_OF_FREEDOM_FOR_FIT, predictions use the arm's initial parameters: these are steadier than a fit to
+    few outcomes, but overestimate the spread if the prior is far off. From there on, predictions use the least-squares
+    fit to all of the arm's outcomes, which does not depend on the prior.
+
+    Parameters
+    ----------
+    parameters: The arm's initial parameters (of length d).
+    sums: Sums over all of the arm's outcomes and their contexts, whether or not they have been applied to the arm.
+
+    Returns DEFAULT_LLHOOD_SD if there are no more outcomes than context values, or if the outcomes have no spread.
+    """
+    degrees_of_freedom = sums.num_outcomes - len(sums.context_outcome)
+    if degrees_of_freedom <= 0:
+        return DEFAULT_LLHOOD_SD
+    if degrees_of_freedom >= MIN_DEGREES_OF_FREEDOM_FOR_FIT:
+        parameters = np.linalg.lstsq(sums.context_outer_product, sums.context_outcome)[0]
+
+    residual = (
+        sums.outcome_squared
+        - 2 * parameters @ sums.context_outcome
+        + parameters @ sums.context_outer_product @ parameters
+    )
+    if residual <= 1e-6 * sums.outcome_squared:
+        return DEFAULT_LLHOOD_SD
+    return float(np.sqrt(residual / degrees_of_freedom))
 
 
 # ------------- Utilities for sampling and updating arms ----------------
@@ -126,7 +186,7 @@ def _update_arm_normal(
     current_mu: np.ndarray,
     current_covariance: np.ndarray,
     rewards: np.ndarray,
-    llhood_sigma: float,
+    llhood_sd: float,
     contexts: np.ndarray | None,
 ) -> UpdateTypeNormal:
     """
@@ -138,7 +198,7 @@ def _update_arm_normal(
         the number of dimensions / context inputs).
     current_covariance : The covariance of the Normal distribution (of size d x d).
     rewards : The array of rewards of the arm (of length T).
-    llhood_sigma : The standard deviation of the likelihood.
+    llhood_sd : The standard deviation of the likelihood.
     contexts : The array of context vectors (T x d), or None for a non-contextual bandit.
 
     Description
@@ -172,7 +232,7 @@ def _update_arm_normal(
             f"Context has unexpected dimensions: {contexts.shape}; expected {(num_rewards, num_dimensions)}"
         )
 
-    llhood_covariance_inv = contexts.T @ contexts / llhood_sigma**2
+    llhood_covariance_inv = contexts.T @ contexts / llhood_sd**2
 
     # Prior covariance matrix inverse
     prior_covariance_inv = np.linalg.inv(current_covariance)
@@ -181,7 +241,7 @@ def _update_arm_normal(
     new_covariance = np.linalg.inv(prior_covariance_inv + llhood_covariance_inv)
 
     # New mean
-    llhood_term = (contexts.T @ rewards / llhood_sigma**2).squeeze(-1)
+    llhood_term = (contexts.T @ rewards / llhood_sd**2).squeeze(-1)
     new_mu = new_covariance @ ((prior_covariance_inv @ current_mu) + llhood_term)
 
     return UpdateTypeNormal(mu=new_mu.tolist(), covariance=new_covariance.tolist())
@@ -321,6 +381,7 @@ def update_arm(
     outcomes: list[float],
     contexts: list[list[float]] | None = None,
     *,
+    llhood_sd: float = DEFAULT_LLHOOD_SD,
     from_initial_prior: bool = False,
 ) -> PriorUpdateType:
     """
@@ -333,9 +394,11 @@ def update_arm(
     arm_to_update: The arm to update based on the reward received.
     outcomes: The rewards received from the arm.
     contexts: The context vectors for the arm, one per outcome.
+    llhood_sd: The standard deviation of the likelihood, from estimate_llhood_sd. Only used for Normal priors with
+        Normal rewards.
     from_initial_prior: When True, start from the arm's initial parameters (alpha_init/beta_init or
         mu_init/sigma_init) instead of its current ones. Pass every outcome the arm has ever received, so the
-        result is the full posterior and recomputing it again gives the same answer.
+        result is the full posterior and recomputing it again (with the same llhood_sd) gives the same answer.
     """
     supported_types = {
         ExperimentsType.MAB_ONLINE.value,
@@ -380,12 +443,11 @@ def update_arm(
         context_array = np.array(contexts).reshape(len(rewards), -1) if contexts is not None else None
         # Normal likelihood
         if experiment.reward_type == LikelihoodTypes.NORMAL.value:
-            llhood_sigma = 1.0  # TODO: use empirical standard deviation with batch correction
             return _update_arm_normal(
                 current_mu=mu,
                 current_covariance=covariance,
                 rewards=rewards,
-                llhood_sigma=llhood_sigma,
+                llhood_sd=llhood_sd,
                 contexts=context_array,
             )
         # TODO: currently only supports Bernoulli likelihood

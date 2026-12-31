@@ -9,7 +9,11 @@ from xngin.apiserver.routers.common_api_types import (
     LikelihoodTypes,
     PriorTypes,
 )
-from xngin.apiserver.routers.experiments.test_experiments_common import insert_experiment_and_arms
+from xngin.apiserver.routers.experiments.test_experiments_common import (
+    assert_bandit_arm_outcome_stats_match_draws,
+    insert_experiment_and_arms,
+    read_bandit_arm_outcome_stats,
+)
 from xngin.apiserver.sqla import tables
 from xngin.apiserver.testing.admin_api_client import AdminAPIClient
 from xngin.apiserver.testing.experiments_api_client import ExperimentsAPIClient
@@ -101,6 +105,7 @@ def pull(experiment_id: str, *, dwh_timeout: float = 90) -> OutcomeReport:
     ],
 )
 def test_pull_one_experiment_applies_warehouse_values(
+    xngin_session,
     testing_datasource,
     aclient: AdminAPIClient,
     eclient: ExperimentsAPIClient,
@@ -122,8 +127,11 @@ def test_pull_one_experiment_applies_warehouse_values(
     assert pull(experiment_id) == report
     assert outcomes_of(eclient, testing_datasource, experiment_id, *outcomes) == outcomes
     assert analyze(aclient, testing_datasource, experiment_id).n_outcomes == report.ingested
+    stats = assert_bandit_arm_outcome_stats_match_draws(xngin_session, experiment_id)
+    assert sum(population for population, *_ in stats.values()) == report.ingested
     # Re-running ingests nothing new: filled draws no longer match the outcome-less query.
     assert pull(experiment_id) == OutcomeReport(pending=report.pending)
+    assert read_bandit_arm_outcome_stats(xngin_session, experiment_id) == stats
 
 
 def test_pull_one_experiment_invalid_values_skipped_and_left_null(
@@ -149,6 +157,7 @@ def test_pull_one_experiment_invalid_values_skipped_and_left_null(
     report = pull(experiment_id)
     assert (report.ingested, report.invalid, report.pending) == (0, 2, 0)
     assert outcomes_of(eclient, testing_datasource, experiment_id, "1", "3") == {"1": None, "3": None}
+    assert read_bandit_arm_outcome_stats(xngin_session, experiment_id) == {}
     analysis = analyze(aclient, testing_datasource, experiment_id)
     assert analysis.n_outcomes == 0
     assert all(arm.post_pred_mean == arm.prior_pred_mean for arm in analysis.arm_analyses)

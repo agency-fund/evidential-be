@@ -15,8 +15,12 @@ from xngin.apiserver.routers.experiments.test_experiments_common import make_cre
 from xngin.apiserver.sqla import tables
 from xngin.apiserver.storage.storage_format_converters import ExperimentStorageConverter
 from xngin.stats.bandit_sampling import (
+    DEFAULT_LLHOOD_SD,
+    MIN_DEGREES_OF_FREEDOM_FOR_FIT,
+    OutcomeSums,
     _update_arm_normal,  # noqa: PLC2701
     choose_arm,
+    estimate_llhood_sd,
     update_arm,
 )
 
@@ -270,13 +274,12 @@ def test_update_arm_beta_binomial_counts_batched_rewards():
 def test_update_arm_normal_batch_matches_sequential_updates():
     """For a fixed likelihood sigma, updating on T rewards at once equals updating one reward at a time.
 
-    Calls _update_arm_normal directly: update_arm estimates sigma from the batch's rewards, so its batched and
-    one-at-a-time results differ by design.
+    In production sigma is re-estimated before each update, so batched and one-at-a-time results differ by design.
     """
     rng = np.random.default_rng(0)
     contexts = rng.normal(size=(4, 2))
     rewards = rng.normal(size=4)
-    llhood_sigma = 0.7
+    llhood_sd = 0.7
     prior_mu = np.zeros(2)
     prior_covariance = np.eye(2)
 
@@ -284,7 +287,7 @@ def test_update_arm_normal_batch_matches_sequential_updates():
         current_mu=prior_mu,
         current_covariance=prior_covariance,
         rewards=rewards,
-        llhood_sigma=llhood_sigma,
+        llhood_sd=llhood_sd,
         contexts=contexts,
     )
 
@@ -294,13 +297,75 @@ def test_update_arm_normal_batch_matches_sequential_updates():
             current_mu=mu,
             current_covariance=covariance,
             rewards=rewards[i : i + 1],
-            llhood_sigma=llhood_sigma,
+            llhood_sd=llhood_sd,
             contexts=contexts[i : i + 1],
         )
         mu, covariance = np.asarray(step.mu), np.asarray(step.covariance)
 
     np.testing.assert_allclose(np.asarray(batched.mu), mu)
     np.testing.assert_allclose(np.asarray(batched.covariance), covariance)
+
+
+@pytest.mark.parametrize(
+    ("degrees_of_freedom", "uses_fit"),
+    [(MIN_DEGREES_OF_FREEDOM_FOR_FIT - 1, False), (MIN_DEGREES_OF_FREEDOM_FOR_FIT, True)],
+)
+def test_estimate_llhood_sd_switches_from_given_parameters_to_fit(degrees_of_freedom, uses_fit):
+    rng = np.random.default_rng(0)
+    num_outcomes = degrees_of_freedom + 3
+    contexts = rng.normal(size=(num_outcomes, 3))
+    outcomes = contexts @ [1.0, 2.0, -1.0] + rng.normal(scale=2.0, size=num_outcomes)
+    given_parameters = np.array([10.0, 0.0, 5.0])
+    parameters = np.linalg.lstsq(contexts, outcomes)[0] if uses_fit else given_parameters
+    expected = np.sqrt(np.sum((outcomes - contexts @ parameters) ** 2) / degrees_of_freedom)
+    sums = OutcomeSums.from_outcomes(outcomes, contexts)
+    assert estimate_llhood_sd(given_parameters, sums) == pytest.approx(expected)
+
+
+def test_estimate_llhood_sd_fit_handles_collinear_contexts():
+    outcomes = np.random.default_rng(0).normal(loc=5.0, size=40)
+    sums = OutcomeSums.from_outcomes(outcomes, np.array([[1.0, 2.0]] * 40))
+    expected = np.sqrt(np.sum((outcomes - outcomes.mean()) ** 2) / (40 - 2))
+    assert estimate_llhood_sd(np.zeros(2), sums) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("parameters", "outcomes", "contexts"),
+    [
+        pytest.param([0.0], [3.0], [[1.0]], id="one-outcome"),
+        pytest.param([0.0, 0.0], [3.0, 7.0], [[1.0, 0.5], [1.0, 2.0]], id="as-many-contexts-as-outcomes"),
+        pytest.param([0.1], [0.1] * 7, [[1.0]] * 7, id="outcomes-match-parameters"),
+        pytest.param([0.0], [0.0] * 5, [[1.0]] * 5, id="all-zero"),
+    ],
+)
+def test_estimate_llhood_sd_falls_back_to_default(parameters, outcomes, contexts):
+    sums = OutcomeSums.from_outcomes(np.array(outcomes), np.array(contexts))
+    assert estimate_llhood_sd(np.array(parameters), sums) == DEFAULT_LLHOOD_SD
+
+
+@pytest.mark.parametrize("from_initial_prior", [False, True])
+def test_update_arm_normal_normal_starting_parameters(from_initial_prior):
+    """from_initial_prior picks the starting parameters; the given llhood_sd is used either way."""
+    experiment = make_experiment_table(
+        experiment_type=ExperimentsType.CMAB_ONLINE, prior_type=PriorTypes.NORMAL, reward_type=LikelihoodTypes.NORMAL
+    )
+    arm = experiment.arms[0]
+    assert arm.mu_init is not None
+    assert arm.sigma_init is not None
+    # Parameters left by earlier updates.
+    arm.mu, arm.covariance = [3.0, 1.0], [[0.2, 0.0], [0.0, 0.1]]
+    outcomes = [2.0, 7.0, 4.0]
+    contexts = [[0.0, 1.5], [1.0, -0.5], [1.0, 2.0]]
+
+    expected = _update_arm_normal(
+        current_mu=np.full(2, arm.mu_init) if from_initial_prior else np.array(arm.mu),
+        current_covariance=np.eye(2) * arm.sigma_init if from_initial_prior else np.array(arm.covariance),
+        rewards=np.array(outcomes),
+        llhood_sd=2.5,
+        contexts=np.array(contexts),
+    )
+    result = update_arm(experiment, arm, outcomes, contexts, llhood_sd=2.5, from_initial_prior=from_initial_prior)
+    assert result == expected
 
 
 def test_update_arm_normal_rejects_mismatched_context_shape():

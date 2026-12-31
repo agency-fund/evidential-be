@@ -91,6 +91,7 @@ from xngin.apiserver.routers.experiments.test_experiments_common import (
     make_create_online_bandit_experiment_request,
     make_create_preassigned_experiment_request,
     make_createexperimentrequest_json,
+    read_bandit_arm_outcome_stats,
 )
 from xngin.apiserver.settings import Dsn
 from xngin.apiserver.sqla import tables
@@ -3513,12 +3514,14 @@ def test_delete_experiment_data_assignments(
     indirect=True,
 )
 def test_delete_experiment_data_draws(
+    xngin_session,
     testing_bandit_experiment: TestExperiment,
     aclient: AdminAPIClient,
 ):
-    """Test deleting draws for a bandit experiment."""
+    """Test deleting draws for a bandit experiment, which also clears its arms' outcome stats."""
     ds_id = testing_bandit_experiment.datasource_id
     experiment_id = testing_bandit_experiment.id
+    assert read_bandit_arm_outcome_stats(xngin_session, experiment_id)
 
     experiment = aclient.get_experiment_for_ui(datasource_id=ds_id, experiment_id=experiment_id).data
     assert experiment.config is not None
@@ -3536,6 +3539,7 @@ def test_delete_experiment_data_draws(
     assert experiment.config.assign_summary.arm_sizes is not None
     assert len(experiment.config.assign_summary.arm_sizes) > 0
     assert all(a.size == 0 for a in experiment.config.assign_summary.arm_sizes)
+    assert read_bandit_arm_outcome_stats(xngin_session, experiment_id) == {}
 
 
 def test_delete_experiment_data_snapshots(

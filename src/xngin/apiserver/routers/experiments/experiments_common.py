@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 from pandas import DataFrame
 from psycopg import sql
 from sqlalchemy import Integer, Select, Table, func, select, update
+from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -61,6 +62,7 @@ from xngin.apiserver.routers.common_enums import (
     ExperimentState,
     ExperimentsType,
     LikelihoodTypes,
+    PriorTypes,
     Relation,
     StopAssignmentReason,
     UpdateTypeBeta,
@@ -84,6 +86,7 @@ from xngin.events.experiment_created import ExperimentCreatedEvent
 from xngin.stats.analysis import analyze_experiment as analyze_freq_experiment
 from xngin.stats.assignment import AssignmentResult
 from xngin.stats.bandit_analysis import analyze_experiment as analyze_bandit_experiment
+from xngin.stats.bandit_sampling import DEFAULT_LLHOOD_SD, OutcomeSums, estimate_llhood_sd
 from xngin.stats.bandit_sampling import choose_arm as choose_bandit_arm
 from xngin.stats.bandit_sampling import update_arm as update_bandit_arm
 from xngin.stats.stats_errors import StatsAnalysisError, StatsNoParticipantsError
@@ -1034,7 +1037,9 @@ def create_assignment_for_participant(
             .values(arm_id=chosen_arm.id, population=1)
             .on_conflict_do_update(
                 index_elements=[tables.ArmStats.arm_id],
-                set_={"population": tables.ArmStats.population + 1},
+                set_={
+                    "population": tables.ArmStats.population + 1,
+                },
             )
         )
         xngin_session.execute(stmt)
@@ -1219,10 +1224,11 @@ def record_bandit_outcome_impl(
     participant_id: str,
     outcome: float,
     autofailed_outcome: bool = False,
-) -> str:
+) -> tuple[str, list[float] | None]:
     """Validate and store a participant's outcome on their draw, without updating the arm.
 
-    Returns the ID of the draw's arm. Does not complete the caller's transaction.
+    Returns the draw's arm ID and context values (None for non-contextual bandits). Does not complete the
+    caller's transaction.
     """
     # Not supported for frequentist experiments
     design_spec = ExperimentStorageConverter(experiment).get_design_spec()
@@ -1266,14 +1272,70 @@ def record_bandit_outcome_impl(
             tables.Draw.outcome.is_(None),  # guard against double-write at DB level
         )
         .values(observed_at=datetime.now(UTC), outcome=outcome, autofailed_outcome=autofailed_outcome)
-        .returning(tables.Draw.arm_id)
+        .returning(tables.Draw.arm_id, tables.Draw.context_vals)
     )
-    arm_id = result.scalar_one_or_none()
-    if arm_id is None:
+    row = result.one_or_none()
+    if row is None:
         raise ExperimentsAssignmentError(
             f"Participant '{participant_id}' already has a recorded outcome for this experiment.",
         )
-    return arm_id
+    return row.arm_id, row.context_vals
+
+
+def update_bandit_arm_outcome_stats_impl(
+    xngin_session: Session, arm_id: str, outcome: float, context_vals: list[float] | None
+) -> None:
+    """Add one outcome to the arm's running sums in BanditArmOutcomeStats.
+
+    Non-contextual bandits (context_vals is None) are treated as having a single constant context of 1.
+    """
+    stats = tables.BanditArmOutcomeStats
+    context = np.array([1.0] if context_vals is None else context_vals, dtype=float)
+    outcome_squared = outcome**2
+    context_outcome = (context * outcome).tolist()
+    context_outer_product = np.outer(context, context).tolist()
+    stmt = (
+        pg_insert(stats)
+        .values(
+            arm_id=arm_id,
+            population=1,
+            outcome_squared=outcome_squared,
+            context_outcome=context_outcome,
+            context_outer_product=context_outer_product,
+        )
+        .on_conflict_do_update(
+            index_elements=[stats.arm_id],
+            set_={
+                "population": stats.population + 1,
+                "outcome_squared": stats.outcome_squared + outcome_squared,
+                # `+` on whole Postgres arrays concatenates them, so add element by element (indexes start at 1).
+                "context_outcome": pg_array([
+                    stats.context_outcome[i] + value for i, value in enumerate(context_outcome, start=1)
+                ]),
+                "context_outer_product": pg_array([
+                    pg_array([stats.context_outer_product[i][j] + value for j, value in enumerate(row, start=1)])
+                    for i, row in enumerate(context_outer_product, start=1)
+                ]),
+            },
+        )
+    )
+    xngin_session.execute(stmt)
+
+
+def _read_outcome_sums(xngin_session: Session, arm_id: str) -> OutcomeSums:
+    """Read the arm's BanditArmOutcomeStats. Raises NoResultFound if none of its outcomes were added to them."""
+    stats = tables.BanditArmOutcomeStats
+    row = xngin_session.execute(
+        select(stats.population, stats.outcome_squared, stats.context_outcome, stats.context_outer_product).where(
+            stats.arm_id == arm_id
+        )
+    ).one()
+    return OutcomeSums(
+        num_outcomes=row.population,
+        outcome_squared=row.outcome_squared,
+        context_outcome=np.array(row.context_outcome),
+        context_outer_product=np.array(row.context_outer_product),
+    )
 
 
 def update_bandit_arms_impl(
@@ -1287,9 +1349,14 @@ def update_bandit_arms_impl(
     Each update starts from the arm's current parameters and applies only the outcomes not yet applied (draws whose
     applied_at is NULL), then marks them applied. The marks and the new parameters commit together in the caller's
     transaction, so a retried or interrupted run never counts an outcome twice, and running it again with nothing new
-    leaves the arms unchanged. For Beta and Normal-likelihood arms this gives exactly the same parameters as fitting
-    all outcomes at once from the prior. For Normal-prior/Bernoulli arms (Laplace approximation) it is the standard
-    online approximation and can drift slightly from a full refit.
+    leaves the arms unchanged. For Beta arms this gives exactly the same parameters as fitting all outcomes at once from
+    the prior. For Normal-prior/Bernoulli arms (Laplace approximation) it is the standard online approximation and can
+    drift slightly from a full refit.
+
+    For Normal-prior/Normal-likelihood arms, each update first re-estimates the likelihood's standard deviation from the
+    running sums over all of the arm's outcomes (BanditArmOutcomeStats), whatever update_from_initial_prior is. That
+    estimate weights the outcomes applied by this update; earlier outcomes keep the weight they were applied with until
+    a rebuild with update_from_initial_prior=True.
 
     An arm none of whose outcomes have been applied yet starts from its initial prior instead. That covers new
     experiments, and also experiments whose arms were updated before applied_at existed: their stored parameters are
@@ -1300,6 +1367,9 @@ def update_bandit_arms_impl(
     across all arms. Does not complete the caller's transaction.
     """
     experiment_type = ExperimentsType(experiment.experiment_type)
+    is_normal_normal = (
+        experiment.prior_type == PriorTypes.NORMAL.value and experiment.reward_type == LikelihoodTypes.NORMAL.value
+    )
     # Lock the arms in a fixed order so concurrent recomputes of the same experiment (worker and any manual trigger)
     # queue behind each other instead of deadlocking or interleaving their writes.
     arms = xngin_session.scalars(
@@ -1325,15 +1395,20 @@ def update_bandit_arms_impl(
             experiment_type=experiment_type,
             from_initial_prior=from_initial_prior,
         )
-
         if not outcomes:
             continue
         num_outcomes += len(outcomes)
+        llhood_sd = DEFAULT_LLHOOD_SD
+        if is_normal_normal:
+            outcome_sums = _read_outcome_sums(xngin_session, arm.id)
+            mu_init = np.full(len(outcome_sums.context_outcome), arm.mu_init)
+            llhood_sd = estimate_llhood_sd(mu_init, outcome_sums)
         updated_parameters = update_bandit_arm(
             experiment=experiment,
             arm_to_update=arm,
             outcomes=outcomes,
             contexts=context_vals,
+            llhood_sd=llhood_sd,
             from_initial_prior=from_initial_prior,
         )
 

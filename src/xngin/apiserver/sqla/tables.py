@@ -667,6 +667,16 @@ class ArmStats(Base):
     cluster_count: Mapped[int | None] = mapped_column(nullable=True, server_default=None)
 
 
+class BanditArmOutcomeStats(Base):
+    __tablename__ = "bandit_arm_outcome_stats"
+
+    arm_id: Mapped[str] = mapped_column(ForeignKey("arms.id", ondelete="CASCADE"), primary_key=True)
+    population: Mapped[int] = mapped_column(server_default="0")
+    outcome_squared: Mapped[float] = mapped_column(server_default="0")
+    context_outcome: Mapped[list[float]] = mapped_column(ARRAY(Float))
+    context_outer_product: Mapped[list[list[float]]] = mapped_column(ARRAY(Float, dimensions=2))
+
+
 class Draw(Base):
     """
     Base model for draws.

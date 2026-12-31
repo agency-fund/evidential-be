@@ -51,7 +51,11 @@ from xngin.apiserver.routers.common_enums import (
     UpdateTypeNormal,
 )
 from xngin.apiserver.routers.experiments import experiments_api
-from xngin.apiserver.routers.experiments.test_experiments_common import insert_experiment_and_arms
+from xngin.apiserver.routers.experiments.test_experiments_common import (
+    assert_bandit_arm_outcome_stats_match_draws,
+    insert_experiment_and_arms,
+    read_bandit_arm_outcome_stats,
+)
 from xngin.apiserver.sqla import tables
 from xngin.apiserver.testing.experiments_api_client import ExperimentsAPIClientNotDefaultStatusError
 from xngin.apiserver.testing.helpers import DatasourceMetadata
@@ -1839,6 +1843,37 @@ def test_record_bandit_outcome_rejects_non_numeric_outcome(
         json={"outcome": "not-a-float"},
     )
     assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.content
+
+
+def test_record_bandit_outcome_updates_arm_outcome_stats(
+    xngin_session, testing_datasource, eclient: ExperimentsAPIClient
+):
+    """Each recorded outcome is folded into its arm's stats; a rejected second outcome leaves them unchanged."""
+    experiment = insert_experiment_and_arms(
+        xngin_session, testing_datasource.ds, experiment_type=ExperimentsType.MAB_ONLINE
+    )
+    outcomes = {"1": 2.0, "2": -1.0, "3": 4.5, "4": 0.5, "5": 3.0}
+    for participant_id, outcome in outcomes.items():
+        eclient.get_assignment(
+            api_key=testing_datasource.key, experiment_id=experiment.id, participant_id=participant_id
+        )
+        eclient.update_bandit_arm_with_participant_outcome(
+            api_key=testing_datasource.key,
+            body=UpdateBanditArmOutcomeRequest(outcome=outcome),
+            experiment_id=experiment.id,
+            participant_id=participant_id,
+        )
+
+    stats = assert_bandit_arm_outcome_stats_match_draws(xngin_session, experiment.id)
+    assert sum(population for population, *_ in stats.values()) == len(outcomes)
+
+    response = eclient.client.post(
+        f"/v1/experiments/{experiment.id}/assignments/1/outcome",
+        headers={"X-API-Key": testing_datasource.key},
+        json={"outcome": 100.0},
+    )
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, response.content
+    assert read_bandit_arm_outcome_stats(xngin_session, experiment.id) == stats
 
 
 def test_record_bandit_outcome_rejected_for_mab_dwh(xngin_session, testing_datasource, eclient: ExperimentsAPIClient):
