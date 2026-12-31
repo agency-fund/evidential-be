@@ -57,6 +57,7 @@ from xngin.apiserver.routers.common_enums import (
 from xngin.apiserver.routers.experiments import experiments_common
 from xngin.apiserver.routers.experiments.experiments_common import (
     ExperimentsAssignmentError,
+    analyze_experiment_bandit_impl,
     analyze_experiment_freq_impl,
     commit_experiment_impl,
     convert_assignment_results_to_assign_summary,
@@ -94,7 +95,7 @@ from xngin.apiserver.testing.assertions import assert_dates_equal
 from xngin.apiserver.testing.helpers import RowProtocolMixin
 from xngin.apiserver.testing.testing_dwh_def import TESTING_DWH_TABLE_NAME
 from xngin.stats.assignment import AssignmentResult
-from xngin.stats.bandit_sampling import OutcomeSums, estimate_llhood_sd, update_arm
+from xngin.stats.bandit_sampling import DEFAULT_LLHOOD_SD, OutcomeSums, estimate_llhood_sd, update_arm
 
 
 def make_createexperimentrequest_json(
@@ -3522,6 +3523,55 @@ def test_update_bandit_arms_estimates_normal_normal_spread_from_all_outcomes(xng
         xngin_session.commit()
         np.testing.assert_allclose(_flat_params(arm), _flat_params(expected))
     np.testing.assert_allclose(_flat_params(arm_without_outcomes), initial_params)
+
+
+@pytest.mark.parametrize(
+    ("experiment_type", "outcome_contexts", "analysis_context"),
+    [
+        (ExperimentsType.MAB_ONLINE, None, None),
+        (ExperimentsType.CMAB_ONLINE, [[0.0, 1.5], [1.0, -0.5], [1.0, 2.0], [0.0, 0.3]], [1.0, 0.5]),
+    ],
+)
+def test_analyze_bandit_normal_normal_estimates_spread_per_arm(
+    xngin_session, testing_datasource, experiment_type, outcome_contexts, analysis_context
+):
+    """An arm with outcomes keeps its own spread estimate when other arms have no outcomes and use the default."""
+    experiment = insert_experiment_and_arms(
+        xngin_session,
+        testing_datasource.ds,
+        experiment_type=experiment_type,
+        prior_type=PriorTypes.NORMAL,
+        reward_type=LikelihoodTypes.NORMAL,
+    )
+    arm_with_outcomes = experiment.arms[0]
+    # Few enough outcomes that the estimate uses the arm's initial prior rather than a least-squares fit.
+    outcomes = [60.0, 105.0, 90.0, 120.0]
+    for i, outcome in enumerate(outcomes):
+        context_vals = None if outcome_contexts is None else outcome_contexts[i]
+        update_bandit_arm_outcome_stats_impl(xngin_session, arm_with_outcomes.id, outcome, context_vals)
+    xngin_session.commit()
+
+    contexts = np.ones((len(outcomes), 1)) if outcome_contexts is None else np.array(outcome_contexts)
+    assert arm_with_outcomes.mu_init is not None
+    estimated_sd = estimate_llhood_sd(
+        np.full(contexts.shape[1], arm_with_outcomes.mu_init),
+        OutcomeSums.from_outcomes(np.array(outcomes), contexts),
+    )
+    assert estimated_sd != pytest.approx(DEFAULT_LLHOOD_SD)
+
+    analysis = analyze_experiment_bandit_impl(xngin_session, experiment, context_vals=analysis_context)
+
+    analyses = {arm_analysis.arm_id: arm_analysis for arm_analysis in analysis.arm_analyses}
+    assert analyses.keys() == {arm.id for arm in experiment.arms}
+    context = np.array([1.0] if analysis_context is None else analysis_context)
+    for arm in experiment.arms:
+        llhood_sd = estimated_sd if arm is arm_with_outcomes else DEFAULT_LLHOOD_SD
+        assert arm.sigma_init is not None
+        # sigma_init is the prior variance of each parameter.
+        expected_stdev = np.sqrt(arm.sigma_init * (context @ context) + llhood_sd**2)
+        # The arms have not been updated, so the posterior still equals the prior.
+        assert analyses[arm.id].prior_pred_stdev == pytest.approx(expected_stdev)
+        assert analyses[arm.id].post_pred_stdev == pytest.approx(expected_stdev)
 
 
 def test_update_bandit_arms_rebuilds_from_the_prior_when_nothing_was_applied(xngin_session, testing_datasource):

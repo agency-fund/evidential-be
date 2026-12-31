@@ -117,8 +117,8 @@ def _analyze_normal_binary(
 
 def analyze_experiment(
     experiment: tables.Experiment,
-    outcome_std_dev: float = 1.0,
     context_vals: list | None = None,
+    per_arm_llhood_sd_estimate: dict[str, float] | None = None,
     random_state: int | None = None,
 ) -> list[BanditArmAnalysis]:
     """
@@ -126,7 +126,8 @@ def analyze_experiment(
 
     Args:
         experiment: The bandit experiment to analyze.
-        outcome_std_dev: Standard deviation of the outcomes. Only used for Normal likelihood.
+        per_arm_llhood_sd_estimate: Dictionary mapping arm IDs to likelihood standard deviation estimates.
+            Only used for Normal likelihood.
         context_vals: Optional context values for CMAB experiments.
         random_state: Use a fixed int for deterministic behavior in tests.
     """
@@ -160,10 +161,13 @@ def analyze_experiment(
                 assert arm.mu_init is not None and arm.sigma_init is not None, (
                     "Arm must have initial mu and sigma parameters."
                 )
+                assert per_arm_llhood_sd_estimate is not None, (
+                    "Per-arm likelihood estimate must be provided for Normal likelihood with Normal prior."
+                )
                 (prior_pred_mean, prior_pred_stdev, prior_pred_ci_upper, prior_pred_ci_lower) = _analyze_normal(
                     np.array([arm.mu_init] * max(len(experiment.contexts), 1)),
                     np.diag([arm.sigma_init] * max(len(experiment.contexts), 1)),
-                    outcome_std_dev,
+                    per_arm_llhood_sd_estimate[arm.id],
                     context=np.array(context_vals) if context_vals else None,
                 )
 
@@ -171,7 +175,7 @@ def analyze_experiment(
                 (post_pred_mean, post_pred_stdev, post_pred_ci_upper, post_pred_ci_lower) = _analyze_normal(
                     np.array(arm.mu),
                     np.array(arm.covariance),
-                    outcome_std_dev,
+                    per_arm_llhood_sd_estimate[arm.id],
                     context=np.array(context_vals) if context_vals else None,
                 )
 

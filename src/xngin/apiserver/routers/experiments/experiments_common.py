@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.exc import NoResultFound
 
 from xngin.apiserver import constants, flags
 from xngin.apiserver.dwh.dwh_session import DwhSession
@@ -1635,7 +1636,6 @@ class DrawsOutcomeAggregates:
 
     n_outcomes: int
     fraction_autofailed_outcomes: float
-    outcome_std_dev: float
 
 
 def analyze_experiment_bandit_impl(
@@ -1645,10 +1645,23 @@ def analyze_experiment_bandit_impl(
 ) -> BanditExperimentAnalysisResponse:
     """Analyze a bandit experiment. Assumes arms are preloaded."""
     aggregates = _draws_outcome_aggregates(xngin_session, experiment.id)
+
+    per_arm_llhood_sd_estimate: dict[str, float] | None = None
+    if experiment.reward_type == LikelihoodTypes.NORMAL.value and experiment.prior_type == PriorTypes.NORMAL.value:
+        per_arm_llhood_sd_estimate = {}
+        for arm in experiment.arms:
+            try:
+                arm_sums = _read_outcome_sums(xngin_session, arm.id)
+            except NoResultFound:
+                per_arm_llhood_sd_estimate[arm.id] = DEFAULT_LLHOOD_SD
+                continue
+            mu_init = np.full(len(arm_sums.context_outcome), arm.mu_init)
+            per_arm_llhood_sd_estimate[arm.id] = estimate_llhood_sd(mu_init, arm_sums)
+
     arm_analyses = analyze_bandit_experiment(
         experiment=experiment,
-        outcome_std_dev=aggregates.outcome_std_dev,
         context_vals=context_vals,
+        per_arm_llhood_sd_estimate=per_arm_llhood_sd_estimate,
     )
     return BanditExperimentAnalysisResponse(
         experiment_id=experiment.id,
@@ -1661,19 +1674,13 @@ def analyze_experiment_bandit_impl(
 
 
 def _draws_outcome_aggregates(xngin_session: Session, experiment_id: str) -> DrawsOutcomeAggregates:
-    """Count of non-null outcomes and population std dev of those outcomes.
-
-    Returns a 0.0 standard deviation when fewer than two non-null outcomes exist.
-    """
-    n_outcomes, std_dev = xngin_session.execute(
-        select(
-            func.count(tables.Draw.outcome),
-            func.coalesce(func.stddev_pop(tables.Draw.outcome), 0.0),
-        ).where(
+    """Count of non-null outcomes."""
+    n_outcomes = xngin_session.execute(
+        select(func.count(tables.Draw.outcome)).where(
             tables.Draw.experiment_id == experiment_id,
             tables.Draw.outcome.is_not(None),
         )
-    ).one()
+    ).scalar_one()
     fraction_autofailed_outcomes = xngin_session.execute(
         select(func.coalesce(func.avg(tables.Draw.autofailed_outcome.cast(Integer)), 0.0)).where(
             tables.Draw.experiment_id == experiment_id,
@@ -1682,6 +1689,5 @@ def _draws_outcome_aggregates(xngin_session: Session, experiment_id: str) -> Dra
     ).scalar_one()
     return DrawsOutcomeAggregates(
         n_outcomes=n_outcomes,
-        outcome_std_dev=std_dev,
         fraction_autofailed_outcomes=fraction_autofailed_outcomes,
     )
