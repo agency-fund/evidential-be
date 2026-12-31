@@ -460,14 +460,37 @@ class ArmAnalysis(Arm):
             )
         ),
     ]
-    std_error: Annotated[float | None, Field(description="The standard error of the treatment effect estimate.")]
+    std_error: Annotated[
+        float | None,
+        Field(
+            description=(
+                "The standard error of the treatment effect estimate. None when this arm's analysis is not "
+                "available, when the baseline arm has no values for this metric, or when this arm or the "
+                "baseline has fewer than 2 values (fewer than 2 clusters if cluster-randomized)."
+            )
+        ),
+    ]
     ci_lower: Annotated[
         float | None,
-        Field(description="Confidence interval lower bound for the regression coefficient estimate."),
+        Field(
+            description=(
+                "Confidence interval lower bound for the regression coefficient estimate. None when this "
+                "arm's analysis is not available, when the baseline arm has no values for this metric, or "
+                "when this arm or the baseline has fewer than 2 values (fewer than 2 clusters if "
+                "cluster-randomized)."
+            )
+        ),
     ] = None
     ci_upper: Annotated[
         float | None,
-        Field(description="Confidence interval upper bound for the regression coefficient estimate."),
+        Field(
+            description=(
+                "Confidence interval upper bound for the regression coefficient estimate. None when this "
+                "arm's analysis is not available, when the baseline arm has no values for this metric, or "
+                "when this arm or the baseline has fewer than 2 values (fewer than 2 clusters if "
+                "cluster-randomized)."
+            )
+        ),
     ] = None
     mean: Annotated[
         float | None,
@@ -480,11 +503,23 @@ class ArmAnalysis(Arm):
     ] = None
     mean_ci_lower: Annotated[
         float | None,
-        Field(description="Confidence interval lower bound for the arm's mean."),
+        Field(
+            description=(
+                "Confidence interval lower bound for the arm's mean. None when this arm's analysis is not "
+                "available, or when this arm has fewer than 2 values (fewer than 2 clusters if "
+                "cluster-randomized)."
+            )
+        ),
     ] = None
     mean_ci_upper: Annotated[
         float | None,
-        Field(description="Confidence interval upper bound for the arm's mean."),
+        Field(
+            description=(
+                "Confidence interval upper bound for the arm's mean. None when this arm's analysis is not "
+                "available, or when this arm has fewer than 2 values (fewer than 2 clusters if "
+                "cluster-randomized)."
+            )
+        ),
     ] = None
     num_missing_values: Annotated[
         int,
