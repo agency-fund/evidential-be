@@ -3,6 +3,7 @@ This module defines the internal Evidential UI-facing Admin API endpoints.
 (See experiments_api.py for integrator-facing endpoints.)
 """
 
+import json
 import secrets
 from collections.abc import Iterable
 from contextlib import asynccontextmanager, contextmanager
@@ -22,12 +23,12 @@ from fastapi import (
 )
 from humanize import precisedelta
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import Select, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 
-from xngin.apiserver import constants
+from xngin.apiserver import constants, flags
 from xngin.apiserver.apikeys import hash_key_or_raise, make_key
 from xngin.apiserver.dependencies import xngin_sync_db_session
 from xngin.apiserver.dns.safe_resolve import DnsLookupError, safe_resolve
@@ -35,7 +36,7 @@ from xngin.apiserver.dwh.dwh_session import DwhSession
 from xngin.apiserver.dwh.field_aliases import FieldAliases
 from xngin.apiserver.dwh.inspections import create_inspect_table_response_from_table
 from xngin.apiserver.exceptionhandlers import XHTTPValidationError
-from xngin.apiserver.exceptions_common import LateValidationError
+from xngin.apiserver.exceptions_common import DwhBytesBilledLimitError, DwhTimeoutError, LateValidationError
 from xngin.apiserver.limits import (
     MAX_LENGTH_OF_EMAIL_VALUE,
     MAX_LENGTH_OF_NAME_VALUE,
@@ -78,6 +79,8 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     Dsn,
     EventSummary,
     FeedbackSummary,
+    FieldMetadata,
+    FieldSummary,
     GetDatasourceResponse,
     GetExperimentForUiResponse,
     GetOrganizationResponse,
@@ -86,6 +89,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     GetUserResponse,
     InspectDatasourceResponse,
     InspectDatasourceTableResponse,
+    InspectFieldResponse,
     ListApiKeysResponse,
     ListDatasourcesResponse,
     ListDomainSettingsResponse,
@@ -95,6 +99,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     ListSnapshotsResponse,
     ListUsersResponse,
     ListWebhooksResponse,
+    NoSummary,
     OrganizationListItem,
     OrganizationSummary,
     PatchUserRequest,
@@ -138,7 +143,14 @@ from xngin.apiserver.routers.common_api_types import (
     PreassignedFrequentistExperimentSpec,
     Relation,
 )
-from xngin.apiserver.routers.common_enums import ExperimentState, FeedbackTag, SignupMode, StopAssignmentReason
+from xngin.apiserver.routers.common_enums import (
+    DataType,
+    ExperimentState,
+    FeedbackTag,
+    NoSummaryReason,
+    SignupMode,
+    StopAssignmentReason,
+)
 from xngin.apiserver.routers.experiments import experiments_common, experiments_common_csv
 from xngin.apiserver.routers.experiments.experiments_common import (
     AbandonExperimentResult,
@@ -153,6 +165,7 @@ from xngin.apiserver.storage.storage_format_converters import ExperimentStorageC
 from xngin.apiserver.worker.tq.task_payload_types import WEBHOOK_OUTBOUND_TASK_TYPE
 from xngin.events.webhook_sent import WebhookSentEvent
 from xngin.stats import check_power
+from xngin.xsecrets import secretservice
 
 GENERIC_SUCCESS = Response(status_code=status.HTTP_204_NO_CONTENT)
 RESPONSE_CACHE_MAX_AGE_SECONDS = timedelta(minutes=15).seconds
@@ -207,8 +220,8 @@ DWH_ERROR_RESPONSES: dict[str | int, dict[str, Any]] = {
 }
 
 
-def cache_is_fresh(updated: datetime | None):
-    return updated is not None and datetime.now(UTC) - updated < timedelta(minutes=5)
+def cache_is_fresh(updated: datetime | None, ttl: timedelta = timedelta(minutes=5)) -> bool:
+    return updated is not None and datetime.now(UTC) - updated < ttl
 
 
 def ensure_not_last_privileged_user(session: Session, exclude_user_id: str) -> None:
@@ -1379,7 +1392,9 @@ def create_datasource(
         with DwhSession.open(config.dwh) as dwh:
             dwh.connectivity_check()
 
-    datasource = admin_common.create_datasource_impl(session, org, body.name, config)
+    datasource = admin_common.create_datasource_impl(
+        session, org, body.name, config, enable_field_summaries=body.enable_field_summaries
+    )
     session.commit()
 
     return CreateDatasourceResponse(id=datasource.id)
@@ -1396,6 +1411,8 @@ def update_datasource(
         adeps.raise_unless_privileged(user)
     if body.name is not None:
         datasource.name = body.name
+    if body.enable_field_summaries is not None:
+        datasource.enable_field_summaries = body.enable_field_summaries
     if body.dsn is not None:
         raise_unless_safe_hostname(body.dsn)
         cfg = datasource.get_config()
@@ -1417,10 +1434,8 @@ def update_datasource(
         datasource.set_config(cfg)
 
     datasource.clear_table_list()
-    invalidate_inspect_tables = delete(tables.DatasourceTablesInspected).where(
-        tables.DatasourceTablesInspected.datasource_id == datasource.id
-    )
-    session.execute(invalidate_inspect_tables)
+    invalidate_inspect_table_cache(session, datasource.id)
+    invalidate_inspect_field_cache(session, datasource.id)
 
     session.commit()
     return GENERIC_SUCCESS
@@ -1438,6 +1453,7 @@ def get_datasource(
         dsn=admin_api_converters.settings_dwh_to_api_dsn(config.dwh),
         organization_id=datasource.organization_id,
         organization_name=datasource.organization.name,
+        enable_field_summaries=datasource.enable_field_summaries,
     )
 
 
@@ -1510,6 +1526,7 @@ def inspect_table_in_datasource(
         table = dwh.inspect_table(table_name)
     response = create_inspect_table_response_from_table(table)
 
+    invalidate_changed_field_summaries(session, datasource_id, table_name, response.fields)
     session.add(
         tables.DatasourceTablesInspected(
             datasource_id=datasource_id,
@@ -1517,6 +1534,200 @@ def inspect_table_in_datasource(
             response=response.model_dump(),
             response_last_updated=datetime.now(UTC),
         )
+    )
+    session.commit()
+
+    return response
+
+
+def invalidate_inspect_field_cache(session: Session, datasource_id: str) -> None:
+    """Invalidates all field inspection cache entries for a datasource."""
+    session.execute(
+        delete(tables.DatasourceFieldsInspected).where(tables.DatasourceFieldsInspected.datasource_id == datasource_id)
+    )
+
+
+def field_summary_aad(datasource_id: str, table_name: str, field_name: str) -> str:
+    """Returns the AAD that binds a stored summary to its field. JSON keeps arbitrary names unambiguous."""
+    return json.dumps(["field_summary", datasource_id, table_name, field_name], separators=(",", ":"))
+
+
+def is_timeout(summary: FieldSummary) -> bool:
+    return isinstance(summary, NoSummary) and summary.reason == NoSummaryReason.TIMEOUT
+
+
+def get_cached_field_summary(
+    session: Session, datasource_id: str, table_name: str, field_name: str, *, refresh: bool
+) -> InspectFieldResponse | None:
+    """Returns the stored summary of a field, or None if it must be recomputed."""
+    # Another request may have replaced a row that this session has already read.
+    cached = session.get(
+        tables.DatasourceFieldsInspected, (datasource_id, table_name, field_name), populate_existing=True
+    )
+    if cached is None or cached.max_distinct != flags.INSPECT_FIELD_MAX_DISTINCT:
+        return None
+    try:
+        response_json = secretservice.get_symmetric().decrypt(
+            cached.encrypted_response, field_summary_aad(datasource_id, table_name, field_name)
+        )
+    except Exception as exc:
+        # Each encryption backend raises its own errors. The summary can be recomputed, so none should fail the request.
+        logger.warning(f"Recomputing a field summary that could not be decrypted: {exc!r}")
+        return None
+    try:
+        response = InspectFieldResponse.model_validate_json(response_json)
+    except ValidationError:
+        # Stored by a release whose response schema differed.
+        return None
+    ttl = (
+        flags.INSPECT_FIELD_TIMEOUT_CACHE_TTL_SECS
+        if is_timeout(response.summary)
+        else flags.INSPECT_FIELD_CACHE_TTL_SECS
+    )
+    if refresh:
+        ttl = min(ttl, flags.INSPECT_FIELD_MIN_REFRESH_SECS)
+    return response if cache_is_fresh(cached.response_last_updated, timedelta(seconds=ttl)) else None
+
+
+def store_field_summary(
+    session: Session,
+    datasource_id: str,
+    table_name: str,
+    field_name: str,
+    *,
+    response: InspectFieldResponse,
+    data_type: DataType | None,
+    max_distinct: int,
+) -> None:
+    """Encrypts and stores the summary of a field. Does not commit."""
+    try:
+        encrypted_response = secretservice.get_symmetric().encrypt(
+            response.model_dump_json(), field_summary_aad(datasource_id, table_name, field_name)
+        )
+    except Exception as exc:
+        # The caller already has the summary, so failing to cache it should not fail the request.
+        logger.warning(f"Not storing a field summary that could not be encrypted: {exc!r}")
+        return
+    values = {
+        "encrypted_response": encrypted_response,
+        "data_type": data_type,
+        "response_last_updated": datetime.now(UTC),
+        "max_distinct": max_distinct,
+    }
+    session.execute(
+        pg_insert(tables.DatasourceFieldsInspected)
+        .values(datasource_id=datasource_id, table_name=table_name, field_name=field_name, **values)
+        .on_conflict_do_update(
+            index_elements=[
+                tables.DatasourceFieldsInspected.datasource_id,
+                tables.DatasourceFieldsInspected.table_name,
+                tables.DatasourceFieldsInspected.field_name,
+            ],
+            set_=values,
+        )
+    )
+
+
+def invalidate_changed_field_summaries(
+    session: Session, datasource_id: str, table_name: str, fields: Iterable[FieldMetadata]
+) -> None:
+    """Deletes the stored summaries of fields that are gone or whose data type changed or is unknown."""
+    data_types = {field.field_name: field.data_type for field in fields}
+    rows = session.scalars(
+        select(tables.DatasourceFieldsInspected).where(
+            tables.DatasourceFieldsInspected.datasource_id == datasource_id,
+            tables.DatasourceFieldsInspected.table_name == table_name,
+        )
+    )
+    for row in rows:
+        if row.data_type is None or data_types.get(row.field_name) != row.data_type:
+            session.delete(row)
+
+
+@router.get(
+    # :path because field names may contain slashes.
+    "/datasources/{datasource_id}/inspect/{table_name}/fields/{field_name:path}",
+    responses=DWH_ERROR_RESPONSES,
+)
+def inspect_field_in_datasource(
+    datasource: Annotated[tables.Datasource, Depends(adeps.datasource)],
+    table_name: str,
+    field_name: str,
+    session: Annotated[Session, Depends(xngin_sync_db_session)],
+    refresh: Annotated[
+        bool,
+        Query(description="Recompute the summary, unless it was just computed."),
+    ] = False,
+) -> InspectFieldResponse:
+    """Summarizes the values of one field in a table, as hints for building filters.
+
+    Strings return their most frequent values, numbers and dates their range, and booleans their counts. Summaries are
+    stored encrypted and reused until they expire or the datasource is updated.
+    """
+    if not datasource.enable_field_summaries:
+        return InspectFieldResponse(summary=NoSummary(reason=NoSummaryReason.DISABLED))
+
+    datasource_id = datasource.id
+    if cached := get_cached_field_summary(session, datasource_id, table_name, field_name, refresh=refresh):
+        return cached
+
+    config = datasource.get_config()
+    if config.dwh.driver == "none":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only remote datasources may be inspected.",
+        )
+
+    stored_config = datasource.config
+    # End the transaction so that its connection returns to the pool during the warehouse work.
+    session.commit()
+
+    data_type: DataType | None
+    summary: FieldSummary
+    with DwhSession.open(config.dwh, timeout=flags.INSPECT_FIELD_TIMEOUT_SECS) as dwh:
+        # Outside the try, so that failing to connect is an error rather than a slow summary.
+        dwh.connectivity_check()
+        try:
+            data_type, summary = dwh.summarize_field(
+                table_name,
+                field_name,
+                max_exemplars=flags.INSPECT_FIELD_MAX_EXEMPLARS,
+                max_distinct=flags.INSPECT_FIELD_MAX_DISTINCT,
+                max_bytes_billed=flags.INSPECT_FIELD_MAX_BYTES_BILLED,
+            )
+        except DwhTimeoutError:
+            data_type, summary = None, NoSummary(reason=NoSummaryReason.TIMEOUT)
+        except DwhBytesBilledLimitError:
+            data_type, summary = None, NoSummary(reason=NoSummaryReason.TOO_LARGE)
+    response = InspectFieldResponse(summary=summary)
+
+    # Do not store the summary if the datasource changed during the warehouse work. The lock makes a concurrent update
+    # wait for our commit, so that it deletes this summary too.
+    current = session.scalar(
+        select(tables.Datasource)
+        .where(tables.Datasource.id == datasource_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    if current is None or not current.enable_field_summaries or current.config != stored_config:
+        session.rollback()
+        return response
+
+    # A timeout does not replace a summary that has not expired.
+    if is_timeout(summary) and (
+        cached := get_cached_field_summary(session, datasource_id, table_name, field_name, refresh=False)
+    ):
+        session.rollback()
+        return cached
+
+    store_field_summary(
+        session,
+        datasource_id,
+        table_name,
+        field_name,
+        response=response,
+        data_type=data_type,
+        max_distinct=flags.INSPECT_FIELD_MAX_DISTINCT,
     )
     session.commit()
 

@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 from annotated_types import Ge, Le
 from humanize import precisedelta
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 
 from xngin.apiserver.common_field_types import FieldName
 from xngin.apiserver.dns.safe_resolve import DnsLookupError, safe_resolve
@@ -34,6 +34,7 @@ from xngin.apiserver.routers.common_api_types import (
 from xngin.apiserver.routers.common_enums import (
     DataType,
     FeedbackTag,
+    NoSummaryReason,
     SignupMode,
     SnapshotStatus,
 )
@@ -572,15 +573,28 @@ class ApiOnlyDsn(AdminApiBaseModel):
 type Dsn = Annotated[ApiOnlyDsn | PostgresDsn | BqDsn | RedshiftDsn | GoogleSheetsDsn, Field(discriminator="type")]
 
 
+ENABLE_FIELD_SUMMARIES_DESCRIPTION = (
+    "Whether field values may be read from the data warehouse, and stored encrypted, as hints for building filters."
+)
+
+
 class CreateDatasourceRequest(AdminApiBaseModel):
     organization_id: Annotated[str, Field(max_length=MAX_LENGTH_OF_ID_VALUE)]
     name: Annotated[str, Field(...)]
     dsn: Dsn
+    enable_field_summaries: Annotated[
+        bool | None,
+        Field(description=f"{ENABLE_FIELD_SUMMARIES_DESCRIPTION} When omitted, the server's default is used."),
+    ] = None
 
 
 class UpdateDatasourceRequest(AdminApiBaseModel):
     name: Annotated[str | None, Field(max_length=MAX_LENGTH_OF_NAME_VALUE)] = None
     dsn: Dsn | None = None
+    enable_field_summaries: Annotated[
+        bool | None,
+        Field(description=f"{ENABLE_FIELD_SUMMARIES_DESCRIPTION} When omitted, the setting is unchanged."),
+    ] = None
 
 
 class CreateDatasourceResponse(AdminApiBaseModel):
@@ -593,6 +607,7 @@ class GetDatasourceResponse(AdminApiBaseModel):
     dsn: Dsn
     organization_id: Annotated[str, Field(max_length=MAX_LENGTH_OF_ID_VALUE)]
     organization_name: Annotated[str, Field(max_length=MAX_LENGTH_OF_NAME_VALUE)]
+    enable_field_summaries: Annotated[bool, Field(description=ENABLE_FIELD_SUMMARIES_DESCRIPTION)]
 
 
 class InspectDatasourceResponse(ApiBaseModel):
@@ -620,6 +635,81 @@ class InspectDatasourceTableResponse(ApiBaseModel):
         str | None,
         Field(description="Human-readable Google Sheets tab name."),
     ] = None
+
+
+class FieldValueCount(ApiBaseModel):
+    """A value of a field and the number of rows having it."""
+
+    value: Annotated[str, Field(description="The value, as a string.")]
+    count: Annotated[int, Field(description="The number of rows having this value.")]
+
+
+class ExemplarsSummary(ApiBaseModel):
+    """The most frequent non-null values of a string field."""
+
+    type: Literal["exemplars"] = "exemplars"
+    values: Annotated[
+        list[FieldValueCount],
+        Field(description="The most frequent non-null values, most frequent first."),
+    ]
+    truncated: Annotated[bool, Field(description="True when the field has more distinct values than are listed.")]
+    approx_distinct: Annotated[
+        int,
+        Field(description="The number of distinct non-null values."),
+    ]
+
+
+type ExtentValue = Annotated[
+    int | FiniteFloat | str | None,
+    Field(
+        description=(
+            "The form depends on the field's data type:\n"
+            "- integer, double precision, and numeric: a number.\n"
+            "- bigint: the number as a string, because it may exceed the precision of a JSON number.\n"
+            "- date and timestamp: an ISO 8601 string.\n\n"
+            "Null when the field has no non-null values, or the value is not a finite number or date."
+        ),
+    ),
+]
+
+
+class ExtentSummary(ApiBaseModel):
+    """The range of the non-null values of a numeric, date, or timestamp field."""
+
+    type: Literal["extent"] = "extent"
+    min: ExtentValue
+    max: ExtentValue
+    null_count: Annotated[int, Field(description="The number of rows where the field is NULL.")]
+
+
+class BooleanSummary(ApiBaseModel):
+    """The number of rows having each value of a boolean field."""
+
+    type: Literal["boolean"] = "boolean"
+    true_count: Annotated[int, Field(description="The number of rows where the field is true.")]
+    false_count: Annotated[int, Field(description="The number of rows where the field is false.")]
+    null_count: Annotated[int, Field(description="The number of rows where the field is NULL.")]
+
+
+class NoSummary(ApiBaseModel):
+    """No summary is available for the field."""
+
+    type: Literal["none"] = "none"
+    reason: NoSummaryReason
+
+
+type FieldSummary = Annotated[
+    ExemplarsSummary | ExtentSummary | BooleanSummary | NoSummary, Field(discriminator="type")
+]
+
+
+class InspectFieldResponse(ApiBaseModel):
+    """Summarizes the values of one field of a table, as hints for building filters.
+
+    Filters may use values that the summary does not list.
+    """
+
+    summary: FieldSummary
 
 
 class ApiKeySummary(AdminApiBaseModel):

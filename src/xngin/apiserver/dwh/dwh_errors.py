@@ -20,6 +20,7 @@ from xngin.apiserver.dns.safe_resolve import DnsLookupError, DnsLookupUnsafeErro
 from xngin.apiserver.exceptions_common import (
     CannotFindTableError,
     DwhAuthenticationError,
+    DwhBytesBilledLimitError,
     DwhColumnNotFoundError,
     DwhConfigurationError,
     DwhConnectionError,
@@ -380,6 +381,9 @@ def _classify_google_api(exc: google.api_core.exceptions.GoogleAPIError, dwh_con
     dataset = dwh_config.dataset_id if isinstance(dwh_config, BqDsn) else None
     where = f"{project}.{dataset}" if project and dataset else "the configured dataset"
     reason = _google_reason(exc)
+    # Checked first because the client library may raise this as a BadRequest or an InternalServerError.
+    if reason == "bytesBilledLimitExceeded":
+        return DwhBytesBilledLimitError("The query would scan more data than allowed.", dwh_message=text)
     if isinstance(exc, google.api_core.exceptions.Forbidden):
         # BigQuery also answers 403 for quota, rate limit, and billing problems; only accessDenied is about access.
         if reason is not None and reason != "accessDenied":

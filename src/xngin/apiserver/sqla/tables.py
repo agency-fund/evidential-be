@@ -413,6 +413,9 @@ class Datasource(Base):
     # Timestamp of the last update to `inspected_tables`
     table_list_updated: Mapped[datetime | None] = mapped_column()
 
+    # True when field values may be read from the data warehouse and stored in DatasourceFieldsInspected.
+    enable_field_summaries: Mapped[bool] = mapped_column(server_default=sqlalchemy.sql.false())
+
     created_at: Mapped[datetime] = mapped_column(server_default=sqlalchemy.sql.func.now())
     updated_at: Mapped[datetime] = mapped_column(
         server_default=sqlalchemy.sql.func.now(),
@@ -469,6 +472,25 @@ class DatasourceTablesInspected(Base):
     response: Mapped[dict | None] = mapped_column(postgresql.JSONB(none_as_null=True))
     # Timestamp of the last update to `response`
     response_last_updated: Mapped[datetime | None] = mapped_column()
+
+
+class DatasourceFieldsInspected(Base):
+    """Stores the most recent summary of a field's values, encrypted because it may list customer data."""
+
+    __tablename__ = "datasource_fields_inspected"
+
+    datasource_id: Mapped[str] = mapped_column(ForeignKey("datasources.id", ondelete="CASCADE"), primary_key=True)
+    table_name: Mapped[str] = mapped_column(primary_key=True)
+    field_name: Mapped[str] = mapped_column(primary_key=True)
+
+    # InspectFieldResponse as JSON, encrypted with an AAD naming the datasource, table, and field.
+    encrypted_response: Mapped[str] = mapped_column()
+    # The DataType the field had when it was summarized. Null if the summary could not be computed.
+    data_type: Mapped[str | None] = mapped_column()
+    # Timestamp of the last update to `encrypted_response`
+    response_last_updated: Mapped[datetime] = mapped_column()
+    # The distinct-value cutoff the summary was computed with. A summary computed with another cutoff is recomputed.
+    max_distinct: Mapped[int] = mapped_column()
 
 
 class ArmAssignment(Base):

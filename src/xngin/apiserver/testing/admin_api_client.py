@@ -62,6 +62,7 @@ from xngin.apiserver.routers.admin.admin_api_types import (
     GetUserResponse,
     InspectDatasourceResponse,
     InspectDatasourceTableResponse,
+    InspectFieldResponse,
     ListApiKeysResponse,
     ListDatasourcesResponse,
     ListDomainSettingsResponse,
@@ -3344,6 +3345,90 @@ class AdminAPIClient:
                 },
                 path_params={
                     "datasource_id": datasource_id,
+                    "table_name": table_name,
+                },
+                query_params={
+                    "refresh": refresh,
+                },
+                raise_if_not_default_status=raise_if_not_default_status,
+                client_exts=client_exts,
+            ),
+        )
+
+    @overload
+    def inspect_field_in_datasource(
+        self,
+        *,
+        datasource_id: str,
+        field_name: str,
+        table_name: str,
+        refresh: bool = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[True] = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> AdminAPIClientResult[Literal[HTTPStatus.OK], InspectFieldResponse]: ...
+    @overload
+    def inspect_field_in_datasource(
+        self,
+        *,
+        datasource_id: str,
+        field_name: str,
+        table_name: str,
+        refresh: bool = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: Literal[False],
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.OK], InspectFieldResponse]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], XHTTPValidationError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FAILED_DEPENDENCY], DwhErrorResponse]
+    ): ...
+    def inspect_field_in_datasource(
+        self,
+        *,
+        datasource_id: str,
+        field_name: str,
+        table_name: str,
+        refresh: bool = ADMIN_API_CLIENT_NOT_REQUIRED,
+        raise_if_not_default_status: bool = True,
+        client_exts: AdminAPIClientExtensions | None = None,
+    ) -> (
+        AdminAPIClientResult[Literal[HTTPStatus.OK], InspectFieldResponse]
+        | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+        | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], XHTTPValidationError]
+        | AdminAPIClientResult[Literal[HTTPStatus.FAILED_DEPENDENCY], DwhErrorResponse]
+    ):
+        return cast(
+            (
+                AdminAPIClientResult[Literal[HTTPStatus.OK], InspectFieldResponse]
+                | AdminAPIClientResult[Literal[HTTPStatus.BAD_REQUEST], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNAUTHORIZED], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.FORBIDDEN], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.NOT_FOUND], HTTPExceptionError]
+                | AdminAPIClientResult[Literal[HTTPStatus.UNPROCESSABLE_CONTENT], XHTTPValidationError]
+                | AdminAPIClientResult[Literal[HTTPStatus.FAILED_DEPENDENCY], DwhErrorResponse]
+            ),
+            self._route_handler(
+                path="/v1/m/datasources/{datasource_id}/inspect/{table_name}/fields/{field_name}",
+                method=HTTPMethod.GET,
+                default_status=HTTPStatus.OK,
+                models={
+                    HTTPStatus.OK: InspectFieldResponse,
+                    HTTPStatus.BAD_REQUEST: HTTPExceptionError,
+                    HTTPStatus.UNAUTHORIZED: HTTPExceptionError,
+                    HTTPStatus.FORBIDDEN: HTTPExceptionError,
+                    HTTPStatus.NOT_FOUND: HTTPExceptionError,
+                    HTTPStatus.UNPROCESSABLE_CONTENT: XHTTPValidationError,
+                    HTTPStatus.FAILED_DEPENDENCY: DwhErrorResponse,
+                },
+                path_params={
+                    "datasource_id": datasource_id,
+                    "field_name": field_name,
                     "table_name": table_name,
                 },
                 query_params={
